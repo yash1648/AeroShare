@@ -109,9 +109,33 @@ pub async fn handle_incoming(
                 let mut s = state.write().await;
                 s.temp_files.retain(|p| p != &output_path);
                 if output_path.exists() {
-                    info!("File saved to {output_path:?}");
+                    // Extract archive if this was a folder transfer
+                    if metadata.is_archive {
+                        if let Err(e) = extract_archive(&output_path).await {
+                            error!("Failed to extract archive {output_path:?}: {e}");
+                        }
+                    } else {
+                        info!("File saved to {output_path:?}");
+                    }
+
                     // Clean up persisted resume state
                     let _ = crate::transfer::resume::delete_state(&metadata.transfer_id).await;
+
+                    // Log to history
+                    use crate::transfer::history::{append_history, HistoryEntry};
+                    append_history(&HistoryEntry {
+                        timestamp: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                        direction: crate::transfer::Direction::Receive,
+                        file_name: metadata.file_name.clone(),
+                        file_size: metadata.file_size,
+                        peer_name: metadata.sender_name.clone(),
+                        peer_addr: peer_addr.to_string(),
+                        transfer_id: metadata.transfer_id.clone(),
+                        status: "completed".to_string(),
+                    }).await;
                 }
             }
         }
@@ -130,12 +154,14 @@ pub async fn handle_incoming(
 /// Send a file to a remote peer, with optional progress reporting.
 ///
 /// If `progress_tx` is provided, progress updates are sent after each chunk ACK.
+/// Set `is_archive` to `true` when sending a tar archive of a directory.
 pub async fn send_file(
     mut stream: TcpStream,
     peer_addr: std::net::SocketAddr,
     file_path: &Path,
     private_key: Option<&[u8]>,
     progress_tx: Option<mpsc::UnboundedSender<TransferProgress>>,
+    is_archive: bool,
 ) -> Result<()> {
     info!("Sending to {peer_addr}");
 
@@ -189,6 +215,7 @@ pub async fn send_file(
         sender_name: hostname(),
         sender_os: std::env::consts::OS.to_string(),
         transfer_id: tid.clone(),
+        is_archive,
     };
 
     // Send Metadata frame
@@ -260,6 +287,22 @@ pub async fn send_file(
             info!("Transfer complete — verified by peer");
             // Clean up persisted state
             let _ = delete_state(&tid).await;
+
+            // Log to history
+            use crate::transfer::history::{append_history, HistoryEntry};
+            append_history(&HistoryEntry {
+                timestamp: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs(),
+                direction: crate::transfer::Direction::Send,
+                file_name: metadata.file_name.clone(),
+                file_size: metadata.file_size,
+                peer_name: peer_addr.to_string(),
+                peer_addr: peer_addr.to_string(),
+                transfer_id: tid.clone(),
+                status: "completed".to_string(),
+            }).await;
         }
         FrameType::VerifyFail => {
             let reason_plain = session.decrypt(&verify_frame.payload)?;
@@ -415,4 +458,23 @@ fn hostname() -> String {
     std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("HOST"))
         .unwrap_or_else(|_| "unknown".to_string())
+}
+
+/// Extract a tar archive, then remove it.
+async fn extract_archive(archive_path: &Path) -> anyhow::Result<()> {
+    let data = tokio::fs::read(archive_path).await?;
+    let parent = archive_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+
+    let mut archive = tar::Archive::new(std::io::Cursor::new(&data[..]));
+    archive.unpack(parent)?;
+
+    // Remove the archive file after extraction
+    tokio::fs::remove_file(archive_path).await?;
+
+    info!(
+        "Extracted archive to {parent:?} — removed {archive_path:?}",
+    );
+    Ok(())
 }

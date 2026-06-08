@@ -4,10 +4,12 @@
 
 pub mod chunk;
 pub mod handler;
+pub mod history;
 pub mod protocol;
 pub mod resume;
 pub mod tcp;
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -23,7 +25,7 @@ pub struct TransferProgress {
 }
 
 /// Direction of a transfer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
     Send,
     Receive,

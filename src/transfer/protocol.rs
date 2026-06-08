@@ -213,6 +213,9 @@ pub struct FileMetadata {
     pub sender_name: String,
     pub sender_os: String,
     pub transfer_id: String,
+    /// True when the transfer is a tar archive of a directory/folder.
+    #[serde(default)]
+    pub is_archive: bool,
 }
 
 /// Resume state sent in a ResumeRequest frame.

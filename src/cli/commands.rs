@@ -52,6 +52,9 @@ pub enum Command {
     /// Cancel an active transfer
     Cancel(CancelArgs),
 
+    /// View transfer history
+    History(HistoryArgs),
+
     /// Manage configuration
     Config(ConfigArgs),
 
@@ -195,6 +198,23 @@ pub struct CancelArgs {
     /// Cancel all transfers
     #[arg(long, default_value_t = false)]
     pub all: bool,
+}
+
+// ─── History ────────────────────────────────────────────────────────────
+
+#[derive(clap::Args, Debug)]
+pub struct HistoryArgs {
+    /// Maximum entries to show
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+
+    /// Filter by direction (send / receive)
+    #[arg(long)]
+    pub direction: Option<String>,
+
+    /// Output as JSON
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
 }
 
 // ─── Config ─────────────────────────────────────────────────────────────

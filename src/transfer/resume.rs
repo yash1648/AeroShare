@@ -62,13 +62,12 @@ impl TransferState {
 
 /// Directory where transfer state snapshots are stored.
 pub fn state_dir() -> PathBuf {
-    let base = std::env::var("AEROSHARE_DATA_DIR")
+    std::env::var("AEROSHARE_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
             PathBuf::from(home).join(".local/share/aeroshare/transfers")
-        });
-    base
+        })
 }
 
 /// Save transfer state to disk for resume.

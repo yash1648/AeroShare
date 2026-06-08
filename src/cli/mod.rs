@@ -16,6 +16,7 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         commands::Command::Receive(args) => cmd_receive(args).await,
         commands::Command::Status(args) => cmd_status(args).await,
         commands::Command::Cancel(args) => cmd_cancel(args).await,
+        commands::Command::History(args) => cmd_history(args).await,
         commands::Command::Config(args) => cmd_config(args).await,
         commands::Command::Version => cmd_version().await,
     }
@@ -132,81 +133,169 @@ async fn cmd_discover_watch(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `aeroshare send` — send a file to a peer.
+/// `aeroshare send` — send a file or directory to a peer.
 async fn cmd_send(args: commands::SendArgs) -> anyhow::Result<()> {
     use crate::crypto::keyring;
     use crate::transfer::handler::send_file;
+
+    // ── Determine the actual file to send (archive dirs / multiple files) ─
+    let need_archive = args.paths.len() > 1
+        || args.paths.iter().any(|p| std::path::Path::new(p).is_dir());
+
+    if need_archive {
+        return cmd_send_archive(args).await;
+    }
 
     let file_path = std::path::PathBuf::from(&args.paths[0]);
     if !file_path.exists() {
         anyhow::bail!("File not found: {}", file_path.display());
     }
 
-    // Resolve peer: by IP or by name (via mDNS)
+    // Resolve peer
     let addr = resolve_peer(args.ip.as_deref(), args.port, args.to.as_deref()).await?;
-
     tracing::info!("Connecting to {addr}...");
-
     let stream = crate::transfer::tcp::connect(addr).await?;
-
-    // Load keypair for identity
     let keypair = keyring::load_or_generate_keypair()?;
 
-    // Set up progress bar if --progress is enabled
-    let (progress_tx, progress_rx) = if args.progress {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<crate::transfer::TransferProgress>();
-        (Some(tx), Some(rx))
-    } else {
-        (None, None)
-    };
-
-    // Spawn progress bar updater
-    let progress_handle = if let Some(mut rx) = progress_rx {
-        let file_size = tokio::fs::metadata(&file_path).await?.len();
-        let pb = indicatif::ProgressBar::new(file_size);
-        pb.set_style(
-            indicatif::ProgressStyle::default_bar()
-                .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta})")
-                .map_err(|e| anyhow::anyhow!("Progress bar template error: {e}"))?
-                .progress_chars("##-"),
-        );
-        pb.set_message(format!("Sending: {}", file_path.display()));
-
-        let handle = tokio::spawn(async move {
-            while let Some(progress) = rx.recv().await {
-                pb.set_position(progress.bytes_transferred);
-            }
-            pb.finish_with_message("✓ Transfer complete");
-        });
-        Some(handle)
-    } else {
-        None
-    };
+    // Progress bar setup
+    let (progress_tx, progress_handle) = setup_progress_bar(
+        args.progress,
+        &file_path,
+        "Sending",
+    ).await?;
 
     let result = send_file(
-        stream,
-        addr,
-        &file_path,
+        stream, addr, &file_path,
         Some(&keypair.private),
-        progress_tx,
-    )
-    .await;
+        progress_tx, false,
+    ).await;
 
-    // Wait for progress bar to finish
-    if let Some(handle) = progress_handle {
-        let _ = handle.await;
-    }
+    finish_progress(progress_handle, &result, args.progress).await;
+    result
+}
 
-    match &result {
-        Ok(_) => tracing::info!("Transfer complete!"),
-        Err(e) => {
-            tracing::error!("Transfer failed: {e}");
-            if args.progress {
-                eprintln!("Transfer failed: {e}");
+/// Send a directory (or multiple files) by creating a temp tar archive first.
+async fn cmd_send_archive(args: commands::SendArgs) -> anyhow::Result<()> {
+    use crate::crypto::keyring;
+    use crate::transfer::handler::send_file;
+
+    // Create temp directory and tar archive
+    let tmp_dir = tempfile::tempdir()?;
+    let archive_name = if args.paths.len() == 1 {
+        let dir_name = std::path::Path::new(&args.paths[0])
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("archive");
+        format!("{dir_name}.tar")
+    } else {
+        "files.tar".to_string()
+    };
+    let archive_path = tmp_dir.path().join(&archive_name);
+
+    // Build the tar archive
+    {
+        let file = tokio::fs::File::create(&archive_path).await?;
+        let mut file_std = file.into_std().await;
+        let mut builder = tar::Builder::new(&mut file_std);
+
+        for path_str in &args.paths {
+            let path = std::path::Path::new(path_str);
+            if !path.exists() {
+                anyhow::bail!("Path not found: {path_str}");
+            }
+            let entry_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown");
+            if path.is_dir() {
+                builder.append_dir_all(entry_name, path)?;
+            } else {
+                builder.append_path_with_name(path, entry_name)?;
             }
         }
+        builder.finish()?;
     }
+
+    let is_archive = true;
+    let file_size = tokio::fs::metadata(&archive_path).await?.len();
+    tracing::info!(
+        "Created archive: {} ({})",
+        archive_name,
+        format_size(file_size),
+    );
+
+    // Resolve peer
+    let addr = resolve_peer(args.ip.as_deref(), args.port, args.to.as_deref()).await?;
+    tracing::info!("Connecting to {addr}...");
+    let stream = crate::transfer::tcp::connect(addr).await?;
+    let keypair = keyring::load_or_generate_keypair()?;
+
+    // Progress bar
+    let (progress_tx, progress_handle) = setup_progress_bar(
+        args.progress,
+        &archive_path,
+        "Sending",
+    ).await?;
+
+    let result = send_file(
+        stream, addr, &archive_path,
+        Some(&keypair.private),
+        progress_tx, is_archive,
+    ).await;
+
+    finish_progress(progress_handle, &result, args.progress).await;
+
+    // Temp archive cleaned up when tmp_dir is dropped
+    drop(tmp_dir);
     result
+}
+
+/// Set up an optional progress bar, returning (sender, join_handle).
+async fn setup_progress_bar(
+    enabled: bool,
+    path: &std::path::Path,
+    action: &str,
+) -> anyhow::Result<(
+    Option<tokio::sync::mpsc::UnboundedSender<crate::transfer::TransferProgress>>,
+    Option<tokio::task::JoinHandle<()>>,
+)> {
+    if !enabled {
+        return Ok((None, None));
+    }
+
+    let file_size = tokio::fs::metadata(path).await?.len();
+    let pb = indicatif::ProgressBar::new(file_size);
+    pb.set_style(
+        indicatif::ProgressStyle::default_bar()
+            .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta})")
+            .map_err(|e| anyhow::anyhow!("Progress bar template error: {e}"))?
+            .progress_chars("##-"),
+    );
+    pb.set_message(format!("{action}: {}", path.display()));
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<crate::transfer::TransferProgress>();
+    let handle = tokio::spawn(async move {
+        while let Some(p) = rx.recv().await {
+            pb.set_position(p.bytes_transferred);
+        }
+        pb.finish_with_message("✓ Transfer complete");
+    });
+
+    Ok((Some(tx), Some(handle)))
+}
+
+/// Wait for the progress bar handle if present.
+async fn finish_progress(
+    handle: Option<tokio::task::JoinHandle<()>>,
+    result: &anyhow::Result<()>,
+    _enabled: bool,
+) {
+    if let Some(h) = handle {
+        let _ = h.await;
+    }
+    if let Err(e) = result {
+        tracing::error!("Transfer failed: {e}");
+    }
 }
 
 /// `aeroshare receive` — receive files (runs daemon in receive mode).
@@ -385,6 +474,45 @@ async fn cmd_cancel(args: commands::CancelArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `aeroshare history` — view transfer history.
+async fn cmd_history(args: commands::HistoryArgs) -> anyhow::Result<()> {
+    use crate::transfer::history::read_history;
+    use crate::transfer::Direction;
+
+    let direction = match args.direction.as_deref() {
+        Some("send") | Some("outgoing") => Some(Direction::Send),
+        Some("receive") | Some("incoming") => Some(Direction::Receive),
+        None => None,
+        Some(other) => anyhow::bail!("Invalid direction '{other}' — use 'send' or 'receive'"),
+    };
+
+    let entries = read_history(args.limit, direction).await;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&entries)?);
+    } else if entries.is_empty() {
+        println!("No transfer history found.");
+    } else {
+        println!("── Transfer History (last {}) ─────────────", entries.len());
+        for entry in &entries {
+            let dir_icon = match entry.direction {
+                Direction::Send => "↑",
+                Direction::Receive => "↓",
+            };
+            let ts = entry.timestamp.to_string();
+            println!(
+                "  {} {}  {:<25}  {:>8}  {}",
+                dir_icon,
+                ts,
+                entry.file_name,
+                format_size(entry.file_size),
+                entry.peer_name,
+            );
+        }
+    }
+    Ok(())
+}
+
 /// `aeroshare config` — manage configuration.
 async fn cmd_config(args: commands::ConfigArgs) -> anyhow::Result<()> {
     match args.action {
@@ -533,4 +661,20 @@ async fn resolve_peer(
 /// Return the Rust compiler version string at compile time.
 fn rustc_version() -> &'static str {
     "unknown"
+}
+
+/// Format bytes into a human-readable size string.
+fn format_size(bytes: u64) -> String {
+    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit_idx = 0;
+    while size >= 1024.0 && unit_idx < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit_idx += 1;
+    }
+    if unit_idx == 0 {
+        format!("{:.0} {}", size, UNITS[unit_idx])
+    } else {
+        format!("{:.2} {}", size, UNITS[unit_idx])
+    }
 }
