@@ -1,0 +1,23 @@
+# Rust
+target/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# AeroShare runtime data
+.local/
+.config/aeroshare/
+
+# Test fixtures
+test-data/
+
+# Temp files
+*.tmp
+*.log

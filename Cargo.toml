@@ -1,0 +1,80 @@
+[package]
+name = "aeroshare"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-config LAN file transfer — discover peers and transfer files at full network speed"
+authors = ["Yash <yash1648>"]
+license = "MIT"
+repository = "https://github.com/yash1648/aeroshare"
+keywords = ["lan", "file-transfer", "p2p", "mDNS", "networking"]
+categories = ["network-programming", "command-line-utilities"]
+
+[dependencies]
+# Async runtime
+tokio = { version = "1.52", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "signal", "fs", "macros"] }
+
+# CLI argument parsing
+clap = { version = "4.6", features = ["derive"] }
+
+# mDNS peer discovery
+mdns-sd = "0.20"
+
+# Encryption (Noise Protocol)
+snowstorm = "0.4"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+bincode = "1.3"
+
+# Hashing
+sha2 = "0.10"
+
+# Identifiers
+uuid = { version = "1", features = ["v4"] }
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Crypto randomness
+rand = "0.8"
+
+# Async stream framing
+tokio-util = { version = "0.7", features = ["codec"] }
+
+# Version handling
+semver = { version = "1", features = ["serde"] }
+
+# Hex encoding (fingerprints)
+hex = "0.4"
+
+# TUI (optional, Phase 3)
+ratatui = { version = "0.29", optional = true }
+
+[features]
+default = []
+tui = ["ratatui"]
+notify = []
+systemd = []
+full = ["tui", "notify", "systemd"]
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = true
+codegen-units = 1
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[package.metadata]
+docs-url = "https://github.com/yash1648/aeroshare"
