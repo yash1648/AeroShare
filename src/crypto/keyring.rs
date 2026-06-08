@@ -70,9 +70,14 @@ fn key_path() -> PathBuf {
 
 /// Get the SHA-256 fingerprint of a keypair (used as device_id).
 pub fn key_fingerprint(keypair: &Keypair) -> String {
+    public_key_fingerprint(&keypair.public)
+}
+
+/// Get the SHA-256 fingerprint of a raw public key (32-byte Curve25519 point).
+pub fn public_key_fingerprint(public_key: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(&keypair.public);
+    hasher.update(public_key);
     let result = hasher.finalize();
     hex::encode(result)
 }

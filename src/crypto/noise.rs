@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tracing::debug;
 
-use super::NoiseSession;
+use super::{HandshakeResult, NoiseSession};
 
 /// Noise Protocol parameters for AeroShare.
 /// Pattern: XX (mutual authentication with ephemeral keys)
@@ -37,10 +37,11 @@ pub async fn initiator_handshake_timeout(
 }
 
 /// Perform a Noise XX handshake as the **responder** (receiver side), with timeout.
+/// Returns the session and the remote peer's static public key.
 pub async fn responder_handshake_timeout(
     stream: &mut TcpStream,
     private_key: Option<&[u8]>,
-) -> Result<NoiseSession> {
+) -> Result<HandshakeResult> {
     tokio::time::timeout(HANDSHAKE_TIMEOUT, responder_handshake(stream, private_key))
         .await
         .with_context(|| {
@@ -89,10 +90,11 @@ pub async fn initiator_handshake(
 }
 
 /// Perform a Noise XX handshake as the **responder** (receiver side).
+/// Returns the transport session and the remote peer's static public key.
 pub async fn responder_handshake(
     stream: &mut TcpStream,
     private_key: Option<&[u8]>,
-) -> Result<NoiseSession> {
+) -> Result<HandshakeResult> {
     let mut builder = NoiseBuilder::new(NOISE_PARAMS.parse().context("Invalid Noise params")?);
     if let Some(key) = private_key {
         builder = builder.local_private_key(key);
@@ -118,13 +120,19 @@ pub async fn responder_handshake(
     stream.read_exact(&mut buf3[..expected_len3]).await?;
     let _ = handshake.read_message(&buf3[..expected_len3], &mut vec![0u8; 0])?;
 
+    // Capture the remote party's static public key before transitioning
+    let remote_public_key = handshake.get_remote_static().map(|k| k.to_vec());
+
     let transport = handshake
         .into_transport_mode()
         .context("Failed to transition to transport mode")?;
 
     debug!("Noise XX handshake complete (responder)");
 
-    Ok(NoiseSession { transport })
+    Ok(HandshakeResult {
+        session: NoiseSession { transport },
+        remote_public_key,
+    })
 }
 
 #[cfg(test)]

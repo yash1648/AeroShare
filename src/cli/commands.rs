@@ -1,6 +1,6 @@
 //! `clap` command definitions for AeroShare CLI.
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 /// Zero-config LAN file transfer — discover peers and transfer files at full network speed.
 #[derive(Parser, Debug)]
@@ -60,6 +60,15 @@ pub enum Command {
 
     /// Show version information
     Version,
+
+    /// Generate shell completions
+    Completions(CompletionsArgs),
+
+    /// Generate man page
+    Man(ManArgs),
+
+    /// Launch the terminal UI (TUI)
+    Tui(TuiArgs),
 }
 
 // ─── Daemon ─────────────────────────────────────────────────────────────
@@ -81,6 +90,18 @@ pub struct DaemonArgs {
     /// Write PID to file
     #[arg(long = "pid-file")]
     pub pid_file: Option<String>,
+
+    /// Only accept from specific peer fingerprint
+    #[arg(long)]
+    pub from: Option<String>,
+
+    /// Auto-accept without prompting
+    #[arg(long = "auto-accept", default_value_t = false)]
+    pub auto_accept: bool,
+
+    /// Max file size in bytes (e.g. 1073741824 for 1 GB). 0 = unlimited.
+    #[arg(long = "max-size", default_value_t = 0)]
+    pub max_size: u64,
 }
 
 // ─── Discover ───────────────────────────────────────────────────────────
@@ -238,4 +259,60 @@ pub enum ConfigAction {
     },
     /// Reset to defaults
     Reset,
+}
+
+// ─── TUI ─────────────────────────────────────────────────────────────────
+
+#[derive(clap::Args, Debug)]
+pub struct TuiArgs {
+    /// TCP port range for transfers
+    #[arg(long = "port-range", default_value = "49152-65535")]
+    pub port_range: String,
+
+    /// Max concurrent transfers
+    #[arg(long = "max-transfers", default_value_t = 4)]
+    pub max_transfers: u32,
+
+    /// Download directory
+    #[arg(long = "output")]
+    pub output_dir: Option<String>,
+
+    /// Only accept from specific peer fingerprint
+    #[arg(long)]
+    pub from: Option<String>,
+
+    /// Auto-accept without prompting
+    #[arg(long = "auto-accept", default_value_t = false)]
+    pub auto_accept: bool,
+
+    /// Max file size in bytes (0 = unlimited)
+    #[arg(long = "max-size", default_value_t = 0)]
+    pub max_size: u64,
+}
+
+// ─── Completions ─────────────────────────────────────────────────────────
+
+#[derive(clap::Args, Debug)]
+pub struct CompletionsArgs {
+    /// Shell to generate completions for
+    #[arg(value_enum)]
+    pub shell: ShellVariant,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ShellVariant {
+    Bash,
+    Zsh,
+    Fish,
+    PowerShell,
+    Elvish,
+}
+
+// ─── Man Page ────────────────────────────────────────────────────────────
+
+#[derive(clap::Args, Debug)]
+pub struct ManArgs {
+    /// Output file path (prints to stdout if omitted)
+    #[arg(short, long)]
+    pub output: Option<String>,
 }

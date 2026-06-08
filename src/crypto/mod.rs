@@ -17,6 +17,15 @@ pub struct NoiseSession {
     pub(crate) transport: snowstorm::snow::TransportState,
 }
 
+/// Result of a successful Noise XX handshake, including the remote peer's
+/// static public key (if available) for identity verification / filtering.
+pub struct HandshakeResult {
+    pub session: NoiseSession,
+    /// The remote peer's static public key (raw 32-byte Curve25519 point).
+    /// `None` if the remote party didn't send a static key (should not happen with XX).
+    pub remote_public_key: Option<Vec<u8>>,
+}
+
 impl NoiseSession {
     /// Encrypt a plaintext payload. Returns ciphertext + auth tag.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>> {

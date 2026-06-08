@@ -216,6 +216,9 @@ pub struct FileMetadata {
     /// True when the transfer is a tar archive of a directory/folder.
     #[serde(default)]
     pub is_archive: bool,
+    /// True when the archive is gzip-compressed.
+    #[serde(default)]
+    pub is_compressed: bool,
 }
 
 /// Resume state sent in a ResumeRequest frame.

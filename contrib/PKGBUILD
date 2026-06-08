@@ -1,0 +1,56 @@
+# Maintainer: Yash <yash1648>
+# Contributor: Yash <yash1648>
+# AUR Package: aeroshare
+
+pkgname=aeroshare
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Zero-config LAN file transfer — discover peers and transfer files at full network speed"
+arch=('x86_64' 'aarch64')
+url="https://github.com/yash1648/aeroshare"
+license=('MIT')
+depends=('gcc-libs')
+makedepends=('cargo' 'git')
+provides=("${pkgname}")
+conflicts=("${pkgname}")
+source=("${pkgname}::git+${url}.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+build() {
+    cd "${srcdir}/${pkgname}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
+    cargo build --release --features full
+}
+
+check() {
+    cd "${srcdir}/${pkgname}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
+    cargo test --features full
+}
+
+package() {
+    cd "${srcdir}/${pkgname}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
+
+    # Binary
+    install -Dm755 "target/release/${pkgname}" "${pkgdir}/usr/bin/${pkgname}"
+
+    # Man page
+    ./target/release/aeroshare man --output "${pkgname}.1"
+    install -Dm644 "${pkgname}.1" "${pkgdir}/usr/share/man/man1/${pkgname}.1"
+
+    # Shell completions
+    install -Dm644 <(./target/release/aeroshare completions bash) \
+        "${pkgdir}/usr/share/bash-completion/completions/${pkgname}"
+    install -Dm644 <(./target/release/aeroshare completions zsh) \
+        "${pkgdir}/usr/share/zsh/site-functions/_${pkgname}"
+    install -Dm644 <(./target/release/aeroshare completions fish) \
+        "${pkgdir}/usr/share/fish/vendor_completions.d/${pkgname}.fish"
+
+    # Systemd service
+    install -Dm644 contrib/aeroshare.service \
+        "${pkgdir}/usr/lib/systemd/system/${pkgname}.service"
+
+    # License
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

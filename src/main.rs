@@ -19,6 +19,8 @@ mod transfer;
 #[cfg(feature = "tui")]
 mod tui;
 
+mod notify;
+
 use clap::Parser;
 use cli::Cli;
 use tracing_subscriber::EnvFilter;

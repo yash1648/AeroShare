@@ -50,6 +50,15 @@
 | Folder transfer (recursive) | 🟢 | Auto-archive dirs as tar before sending |
 | **Phase 2 milestone** | 🟢 | **Reliable transfers** 🛡️ |
 
+### Tier 2 (v1 Preparation) — ✅ Complete
+
+| Task | Status | Notes |
+|---|---|---|
+| `--compress` flag | 🟢 | Gzip on send, auto-detect on receive |
+| `--speed-limit` flag | 🟢 | Per-chunk token bucket bandwidth throttle |
+| `--background` + `--pid-file` | 🟢 | Detached spawn with PID tracking |
+| `--auto-accept` / `--from` / `--max-size` | 🟢 | Noise-session peer fingerprint filtering |
+
 ---
 
 ## Phase 3: Polish & Cross-Platform (Future)
@@ -58,14 +67,14 @@
 
 | Task | Status | Est. Time | Notes |
 |---|---|---|---|
-| TUI with ratatui | ⬜ | 6 hr | Peer list + transfer progress |
+| TUI with ratatui | 🟢 | 6 hr | Three panels: peers, transfers, help |
 | Windows support testing | ⬜ | 3 hr | mDNS differences, path handling |
 | macOS support testing | ⬜ | 2 hr | Permission prompts |
-| Desktop notifications | ⬜ | 2 hr | Feature-gated, libnotify/macOS |
-| Systemd service integration | ⬜ | 2 hr | sd_notify + service file |
-| man page + shell completions | ⬜ | 2 hr | clap auto-gen |
-| Homebrew formula + APT/AUR packages | ⬜ | 3 hr | Distribution |
-| **Phase 3 milestone** | ⬜ | **~20 hr** | **v1.0 release candidate** 🚀 |
+| Desktop notifications | 🟢 | 2 hr | notify-rust, cross-platform |
+| Systemd service integration | 🟢 | 2 hr | sd_notify + service file + man page |
+| Homebrew formula + AUR PKGBUILD | 🟢 | 2 hr | contrib/aeroshare.rb + contrib/PKGBUILD |
+| Shell completions + man page | 🟢 | 2 hr | clap_complete + clap_mangen auto-gen |
+| **Phase 3 milestone** | 🟡 | **~5 hr** | **v1.0 release candidate** 🚀 |
 
 ---
 
@@ -85,8 +94,8 @@
 
 ## Current Status
 
-> **Phase**: 🟢 Phases 1 & 2 complete — 🟡 Phase 3 (Polish & Cross-Platform) in progress
-> **Next task**: TUI, notifications, systemd, packaging for v1.0 release
+> **Phase**: 🟢 Phases 1, 2, & most of Phase 3 complete — 🟡 Remaining: Windows/macOS testing
+> **Next task**: Cross-platform testing (Windows, macOS) for v1.0 release
 
 ---
 
@@ -95,7 +104,7 @@
 | Version | Target | Features |
 |---|---|---|
 | `v0.1.0-alpha` | Phase 1 | MVP — discover + encrypted transfer + verify |
-| `v0.2.0-beta` | Phase 2 | Resume, progress bar, config, status/cancel, folder transfer |
+| `v0.2.0-beta` | Phase 2 | Resume, progress bar, config, status/cancel, folder transfer, compress, speed-limit, background, auto-accept |
 | `v1.0.0` | Phase 3 | TUI, notifications, systemd, cross-platform packages |
 | `v2.0.0` | Future | Multicast, sync, dashboard |
 

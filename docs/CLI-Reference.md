@@ -37,8 +37,11 @@ aeroshare daemon --max-transfers 8
 |---|---|---|---|
 | `--port-range` | TCP port range for transfers | `49152-65535` | ✅ |
 | `--max-transfers` | Max concurrent transfers | `4` | ✅ |
-| `--background` | Fork to background | `false` | 🚧 |
-| `--pid-file` | Write PID to file | — | 🚧 |
+| `--background` | Fork to background | `false` | ✅ |
+| `--pid-file` | Write PID to file | — | ✅ |
+| `--from` | Only accept from specific peer fingerprint | — | ✅ |
+| `--auto-accept` | Accept without prompting | `false` | ✅ |
+| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | ✅ |
 
 ---
 
@@ -96,8 +99,8 @@ aeroshare send a.txt b.txt c.txt --to "server"
 | `--ip` | Peer IP address (skip discovery) | — | ✅ |
 | `--port` | Peer port (with `--ip`) | — | ✅ |
 | `--progress` | Show progress bar | `true` | ✅ |
-| `--compress` | Gzip-compress directory archives | `false` | 🚧 |
-| `--speed-limit` | Bandwidth limit in KB/s (0 = unlimited) | `0` | 🚧 |
+| `--compress` | Gzip-compress directory archives | `false` | ✅ |
+| `--speed-limit` | Bandwidth limit in KB/s (0 = unlimited) | `0` | ✅ |
 
 > Directories and multiple files are automatically bundled into a `tar` archive before transfer. The receiver extracts them on arrival.
 
@@ -118,9 +121,9 @@ aeroshare receive --output ~/Downloads/
 | Flag | Description | Default | Status |
 |---|---|---|---|
 | `--output` | Download directory | `~/Downloads/AeroShare/` | ✅ |
-| `--from` | Only accept from specific peer | — | 🚧 |
-| `--auto-accept` | Accept without prompting | `false` | 🚧 |
-| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | 🚧 |
+| `--from` | Only accept from specific peer fingerprint | — | ✅ |
+| `--auto-accept` | Accept without prompting | `false` | ✅ |
+| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | ✅ |
 
 > The daemon's output directory can be set via config (`aeroshare config set download-dir ~/Downloads`) or the `--output` flag. `~` is expanded automatically.
 
@@ -165,7 +168,7 @@ aeroshare status --json
 | `--transfers` | Show incomplete transfers | ✅ |
 | `--peers` | Quick peer scan (3s) | ✅ |
 | `--json` | JSON output | ✅ |
-| `--watch` | Continuous monitoring | 🚧 |
+| `--watch` | Continuous monitoring | ❌ |
 
 ---
 
@@ -274,6 +277,79 @@ aeroshare version
 
 ---
 
+### ✅ `aeroshare tui`
+
+Launch the terminal UI with the daemon running in the background.
+
+```bash
+# Default
+aeroshare tui
+
+# With custom port range and max transfers
+aeroshare tui --port-range 50000-51000 --max-transfers 8
+
+# With receive filters
+aeroshare tui --auto-accept --from <fingerprint> --max-size 1073741824
+```
+
+| Flag | Description | Default | Status |
+|---|---|---|---|
+| `--port-range` | TCP port range for listener | `49152-65535` | ✅ |
+| `--max-transfers` | Max concurrent transfers | `4` | ✅ |
+| `--output` | Download directory | — | ✅ |
+| `--from` | Only accept from specific peer fingerprint | — | ✅ |
+| `--auto-accept` | Accept without prompting | `false` | ✅ |
+| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | ✅ |
+
+> Requires building with `--features tui` or `--features full`. The TUI has three panels: **Peers** (discovered peers list), **Transfers** (active transfers with progress), and **Help** (keybindings reference). Use `aeroshare send` from another terminal while the TUI is running.
+
+---
+
+### ✅ `aeroshare completions <shell>`
+
+Generate shell completion scripts for your shell.
+
+```bash
+# Bash
+aeroshare completions bash > ~/.aeroshare-completion.bash
+echo "source ~/.aeroshare-completion.bash" >> ~/.bashrc
+
+# Zsh
+aeroshare completions zsh > ~/.aeroshare-completion.zsh
+echo "source ~/.aeroshare-completion.zsh" >> ~/.zshrc
+
+# Fish
+aeroshare completions fish > ~/.config/fish/completions/aeroshare.fish
+```
+
+| Argument | Description | Status |
+|---|---|---|
+| `bash` | Bash completions | ✅ |
+| `zsh` | Zsh completions | ✅ |
+| `fish` | Fish completions | ✅ |
+| `powershell` | PowerShell completions | ✅ |
+| `elvish` | Elvish completions | ✅ |
+
+---
+
+### ✅ `aeroshare man`
+
+Generate the man page. Writes to stdout by default, or to a file with `--output`.
+
+```bash
+# Print to stdout
+aeroshare man | man -l -
+
+# Write to file
+aeroshare man --output /usr/local/share/man/man1/aeroshare.1
+```
+
+| Flag | Description | Default | Status |
+|---|---|---|---|
+| `--output` | Output file path | stdout | ✅ |
+
+---
+
 ## Examples
 
 ### Quick file transfer (localhost)
@@ -313,6 +389,28 @@ aeroshare send backup.sql --to "$FIRST"
 
 # Get transfer history as JSON
 aeroshare history --limit 5 --json | jq '.[].file_name'
+```
+
+---
+
+## Feature Flags
+
+AeroShare uses Cargo feature flags for optional functionality:
+
+| Feature | Dependencies | Description |
+|---|---|---|
+| `tui` | ratatui, crossterm | Terminal UI (`aeroshare tui`) |
+| `notify` | notify-rust | Desktop notifications on transfer complete |
+| `systemd` | sd-notify | systemd service integration (`Type=notify`) |
+| `full` | All of the above | Everything enabled |
+
+```bash
+# Build with everything
+cargo build --features full
+
+# Build with specific features
+cargo build --features "tui notify"
+cargo build --features "tui systemd"
 ```
 
 ---

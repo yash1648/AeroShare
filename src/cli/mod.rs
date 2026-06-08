@@ -4,6 +4,7 @@ mod commands;
 
 pub use commands::Cli;
 
+use anyhow::Context;
 use crate::config::Config;
 use crate::daemon::Daemon;
 
@@ -19,6 +20,9 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         commands::Command::History(args) => cmd_history(args).await,
         commands::Command::Config(args) => cmd_config(args).await,
         commands::Command::Version => cmd_version().await,
+        commands::Command::Completions(args) => cmd_completions(args).await,
+        commands::Command::Man(args) => cmd_man(args).await,
+        commands::Command::Tui(args) => cmd_tui(args).await,
     }
 }
 
@@ -26,8 +30,64 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
 
 /// `aeroshare daemon` — start the background daemon.
 async fn cmd_daemon(args: commands::DaemonArgs) -> anyhow::Result<()> {
-    let daemon = Daemon::start(&args.port_range, args.max_transfers, None).await?;
+    // Handle --background: spawn a detached child and exit
+    if args.background {
+        return cmd_daemon_background(&args).await;
+    }
+
+    let daemon = Daemon::start(
+        &args.port_range, args.max_transfers, None,
+        args.auto_accept, args.from.clone(), args.max_size,
+    ).await?;
     daemon.run().await?;
+    Ok(())
+}
+
+/// Fork a background daemon process and optionally write its PID file.
+///
+/// Spawns a detached child process with no stdin/stdout/stderr and exits.
+/// The child runs in the foreground of its own process group, which is sufficient
+/// for most use cases. For persistent system-level daemon support, use the
+/// `systemd` feature or a process supervisor (systemd, launchd, etc.).
+async fn cmd_daemon_background(args: &commands::DaemonArgs) -> anyhow::Result<()> {
+    let exe = std::env::current_exe()
+        .context("Cannot determine executable path")?;
+
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("daemon");
+    cmd.arg("--port-range").arg(&args.port_range);
+    cmd.arg("--max-transfers").arg(args.max_transfers.to_string());
+
+    if args.auto_accept {
+        cmd.arg("--auto-accept");
+    }
+    if let Some(ref from) = args.from {
+        cmd.arg("--from").arg(from);
+    }
+    if args.max_size > 0 {
+        cmd.arg("--max-size").arg(args.max_size.to_string());
+    }
+    if let Some(ref pid_file) = args.pid_file {
+        cmd.arg("--pid-file").arg(pid_file);
+    }
+
+    // Detach from parent terminal I/O so the daemon runs silently
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::null());
+    cmd.stdin(std::process::Stdio::null());
+
+    // Spawn the child; we do NOT wait for it
+    let child = cmd.spawn().context("Failed to spawn daemon process")?;
+    let pid = child.id();
+
+    // Write PID file if requested
+    if let Some(ref pid_file) = args.pid_file {
+        tokio::fs::write(pid_file, pid.to_string()).await?;
+        tracing::info!("PID written to {pid_file}");
+    }
+
+    // Parent exits immediately — child continues running
+    println!("Daemon started with PID {pid}");
     Ok(())
 }
 
@@ -164,10 +224,14 @@ async fn cmd_send(args: commands::SendArgs) -> anyhow::Result<()> {
         "Sending",
     ).await?;
 
+    let speed_limit = args.speed_limit.saturating_mul(1000); // KB/s → bytes/s
     let result = send_file(
         stream, addr, &file_path,
         Some(&keypair.private),
-        progress_tx, false,
+        progress_tx,
+        /* is_archive */ false,
+        /* is_compressed */ false,
+        speed_limit,
     ).await;
 
     finish_progress(progress_handle, &result, args.progress).await;
@@ -175,9 +239,12 @@ async fn cmd_send(args: commands::SendArgs) -> anyhow::Result<()> {
 }
 
 /// Send a directory (or multiple files) by creating a temp tar archive first.
+/// Uses gzip compression when `--compress` is set.
 async fn cmd_send_archive(args: commands::SendArgs) -> anyhow::Result<()> {
     use crate::crypto::keyring;
     use crate::transfer::handler::send_file;
+
+    let is_compressed = args.compress;
 
     // Create temp directory and tar archive
     let tmp_dir = tempfile::tempdir()?;
@@ -186,17 +253,33 @@ async fn cmd_send_archive(args: commands::SendArgs) -> anyhow::Result<()> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("archive");
-        format!("{dir_name}.tar")
+        if is_compressed {
+            format!("{dir_name}.tar.gz")
+        } else {
+            format!("{dir_name}.tar")
+        }
+    } else if is_compressed {
+        "files.tar.gz".to_string()
     } else {
         "files.tar".to_string()
     };
     let archive_path = tmp_dir.path().join(&archive_name);
 
-    // Build the tar archive
+    // Build the tar archive (optionally gzip-compressed)
     {
         let file = tokio::fs::File::create(&archive_path).await?;
-        let mut file_std = file.into_std().await;
-        let mut builder = tar::Builder::new(&mut file_std);
+        let file_std = file.into_std().await;
+
+        let writer: Box<dyn std::io::Write + Send> = if is_compressed {
+            Box::new(flate2::write::GzEncoder::new(
+                file_std,
+                flate2::Compression::default(),
+            ))
+        } else {
+            Box::new(file_std)
+        };
+
+        let mut builder = tar::Builder::new(writer);
 
         for path_str in &args.paths {
             let path = std::path::Path::new(path_str);
@@ -216,7 +299,6 @@ async fn cmd_send_archive(args: commands::SendArgs) -> anyhow::Result<()> {
         builder.finish()?;
     }
 
-    let is_archive = true;
     let file_size = tokio::fs::metadata(&archive_path).await?.len();
     tracing::info!(
         "Created archive: {} ({})",
@@ -237,10 +319,14 @@ async fn cmd_send_archive(args: commands::SendArgs) -> anyhow::Result<()> {
         "Sending",
     ).await?;
 
+    let speed_limit = args.speed_limit.saturating_mul(1000); // KB/s → bytes/s
     let result = send_file(
         stream, addr, &archive_path,
         Some(&keypair.private),
-        progress_tx, is_archive,
+        progress_tx,
+        /* is_archive */ true,
+        is_compressed,
+        speed_limit,
     ).await;
 
     finish_progress(progress_handle, &result, args.progress).await;
@@ -310,9 +396,15 @@ async fn cmd_receive(args: commands::ReceiveArgs) -> anyhow::Result<()> {
     };
 
     info!("Waiting for incoming transfers...");
+    if args.from.is_some() || args.max_size > 0 || args.auto_accept {
+        info!("Receive filters active: auto_accept={} from={:?} max_size={}", args.auto_accept, args.from, args.max_size);
+    }
     info!("Run 'aeroshare send <file> --to <this-host>' on the other machine");
 
-    let daemon = Daemon::start("49152-65535", 4, output_dir).await?;
+    let daemon = Daemon::start(
+        "49152-65535", 4, output_dir,
+        args.auto_accept, args.from.clone(), args.max_size,
+    ).await?;
     daemon.run().await?;
     Ok(())
 }
@@ -661,6 +753,67 @@ async fn resolve_peer(
 /// Return the Rust compiler version string at compile time.
 fn rustc_version() -> &'static str {
     "unknown"
+}
+
+/// `aeroshare completions <shell>` — generate shell completion script.
+async fn cmd_completions(args: commands::CompletionsArgs) -> anyhow::Result<()> {
+    use clap::CommandFactory;
+    use clap_complete::{generate, Shell};
+
+    let shell = match args.shell {
+        commands::ShellVariant::Bash => Shell::Bash,
+        commands::ShellVariant::Zsh => Shell::Zsh,
+        commands::ShellVariant::Fish => Shell::Fish,
+        commands::ShellVariant::PowerShell => Shell::PowerShell,
+        commands::ShellVariant::Elvish => Shell::Elvish,
+    };
+
+    let mut cmd = crate::cli::Cli::command();
+    let name = cmd.get_name().to_string();
+    generate(shell, &mut cmd, name, &mut std::io::stdout());
+
+    Ok(())
+}
+
+/// `aeroshare man [--output <path>]` — generate the man page.
+async fn cmd_man(args: commands::ManArgs) -> anyhow::Result<()> {
+    use clap::CommandFactory;
+    use std::io::Write;
+
+    let cmd = crate::cli::Cli::command();
+    let man = clap_mangen::Man::new(cmd);
+    let mut buf = Vec::new();
+    man.render(&mut buf)?;
+
+    if let Some(path) = args.output {
+        tokio::fs::write(&path, &buf).await?;
+        tracing::info!("Man page written to {path}");
+    } else {
+        std::io::stdout().write_all(&buf)?;
+    }
+
+    Ok(())
+}
+
+/// `aeroshare tui` — launch the terminal UI.
+#[cfg(feature = "tui")]
+async fn cmd_tui(args: commands::TuiArgs) -> anyhow::Result<()> {
+    let output_dir = args.output_dir.clone();
+    crate::tui::run_tui(
+        &args.port_range,
+        args.max_transfers,
+        output_dir,
+        args.auto_accept,
+        args.from.clone(),
+        args.max_size,
+    )
+    .await
+}
+
+/// Stub when the `tui` feature is not enabled.
+#[cfg(not(feature = "tui"))]
+async fn cmd_tui(_args: commands::TuiArgs) -> anyhow::Result<()> {
+    anyhow::bail!("TUI not available. Build with `--features tui` or use `cargo build --features full`")
 }
 
 /// Format bytes into a human-readable size string.

@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info, warn};
 
 use crate::crypto::noise::{initiator_handshake_timeout, responder_handshake_timeout};
+use crate::crypto::keyring::public_key_fingerprint;
 use crate::crypto::NoiseSession;
 use crate::daemon::DaemonState;
 use crate::transfer::chunk::total_chunks;
@@ -40,13 +41,24 @@ pub async fn handle_incoming(
         Some(s.keypair.private.clone())
     };
 
-    let mut session = match responder_handshake_timeout(&mut stream, private_key.as_deref()).await {
+    let handshake_result = match responder_handshake_timeout(&mut stream, private_key.as_deref()).await {
         Ok(s) => s,
         Err(e) => {
             error!("Noise handshake failed with {peer_addr}: {e}");
             return;
         }
     };
+
+    // Derive peer identity from the handshake's remote static public key
+    let peer_fingerprint = handshake_result.remote_public_key
+        .as_deref()
+        .map(public_key_fingerprint);
+
+    if let Some(ref fp) = peer_fingerprint {
+        debug!("Remote peer fingerprint: {fp}");
+    }
+
+    let mut session = handshake_result.session;
 
     info!("Noise handshake complete with {peer_addr}");
 
@@ -75,6 +87,41 @@ pub async fn handle_incoming(
                 metadata.file_name, metadata.file_size, metadata.total_chunks
             );
 
+            // ── Apply receive filters (from daemon config) ────────────────
+            {
+                let s = state.read().await;
+
+                // max-size filter — close connection to reject
+                if s.receive_max_size > 0 && metadata.file_size > s.receive_max_size {
+                    warn!(
+                        "Rejected transfer from {peer_addr}: file size {} exceeds max-size {}",
+                        metadata.file_size, s.receive_max_size
+                    );
+                    return;
+                }
+
+                // from filter (peer fingerprint) — close connection to reject
+                if let Some(ref allowed_fingerprint) = s.receive_from {
+                    let fp = peer_fingerprint.as_deref().unwrap_or("unknown");
+                    if fp != allowed_fingerprint {
+                        warn!(
+                            "Rejected transfer from {peer_addr}: peer {fp} does not match allowed fingerprint {allowed_fingerprint}"
+                        );
+                        return;
+                    }
+                }
+
+                // auto-accept: logged for future interactive mode
+                if s.receive_auto_accept {
+                    debug!("Auto-accept enabled — accepting transfer without prompt");
+                } else {
+                    info!(
+                        "Accepting transfer from {} (auto-accept off — use --auto-accept to skip this)",
+                        peer_fingerprint.as_deref().unwrap_or("unknown")
+                    );
+                }
+            }
+
             // Determine output path using the daemon's configured directory
             let output_dir = {
                 let s = state.read().await;
@@ -87,6 +134,13 @@ pub async fn handle_incoming(
                 let mut s = state.write().await;
                 s.temp_files.push(output_path.clone());
             }
+
+            // Desktop notification about incoming transfer
+            crate::notify::notify_transfer_started(
+                &metadata.file_name,
+                metadata.file_size,
+                &metadata.sender_name,
+            );
 
             // Send Ready frame
             let ready_frame = Frame::new(FrameType::Ready, vec![]);
@@ -136,6 +190,13 @@ pub async fn handle_incoming(
                         transfer_id: metadata.transfer_id.clone(),
                         status: "completed".to_string(),
                     }).await;
+
+                    // Desktop notification
+                    crate::notify::notify_transfer_complete(
+                        &metadata.file_name,
+                        metadata.file_size,
+                        &metadata.sender_name,
+                    );
                 }
             }
         }
@@ -155,6 +216,8 @@ pub async fn handle_incoming(
 ///
 /// If `progress_tx` is provided, progress updates are sent after each chunk ACK.
 /// Set `is_archive` to `true` when sending a tar archive of a directory.
+/// Set `is_compressed` to `true` when the archive is gzip-compressed.
+/// `speed_limit_bytes_per_sec` caps bandwidth (0 = unlimited).
 pub async fn send_file(
     mut stream: TcpStream,
     peer_addr: std::net::SocketAddr,
@@ -162,6 +225,8 @@ pub async fn send_file(
     private_key: Option<&[u8]>,
     progress_tx: Option<mpsc::UnboundedSender<TransferProgress>>,
     is_archive: bool,
+    is_compressed: bool,
+    speed_limit_bytes_per_sec: u64,
 ) -> Result<()> {
     info!("Sending to {peer_addr}");
 
@@ -216,6 +281,7 @@ pub async fn send_file(
         sender_os: std::env::consts::OS.to_string(),
         transfer_id: tid.clone(),
         is_archive,
+        is_compressed,
     };
 
     // Send Metadata frame
@@ -234,9 +300,12 @@ pub async fn send_file(
         anyhow::bail!("Expected Ready, got {:?}", ready_frame.frame_type);
     }
 
-    // Send chunks
+    // Send chunks (with optional bandwidth limiting)
     let chunk_size = CHUNK_SIZE as usize;
     let mut bytes_sent: u64 = 0;
+    let rate_limit_start = std::time::Instant::now();
+    let mut rate_limit_bytes: u64 = 0;
+
     for (index, chunk_data) in file_data.chunks(chunk_size).enumerate() {
         let chunk_payload = bincode::serialize(&ChunkAckPayload {
             index: index as u64,
@@ -268,6 +337,19 @@ pub async fn send_file(
             if let Err(e) = save_state(&tid, &tx_state).await {
                 warn!("Failed to save transfer state: {e}");
             }
+
+            // Bandwidth limiting: sleep if we're ahead of schedule
+            if speed_limit_bytes_per_sec > 0 {
+                rate_limit_bytes += chunk_data.len() as u64;
+                let elapsed = rate_limit_start.elapsed().as_secs_f64();
+                let expected = rate_limit_bytes as f64 / speed_limit_bytes_per_sec as f64;
+                if elapsed < expected {
+                    tokio::time::sleep(
+                        tokio::time::Duration::from_secs_f64(expected - elapsed),
+                    )
+                    .await;
+                }
+            }
         } else {
             anyhow::bail!("Expected ChunkAck, got {:?}", ack_frame.frame_type);
         }
@@ -285,6 +367,14 @@ pub async fn send_file(
     match verify_frame.frame_type {
         FrameType::VerifyOk => {
             info!("Transfer complete — verified by peer");
+
+            // Desktop notification
+            crate::notify::notify_transfer_complete(
+                &metadata.file_name,
+                metadata.file_size,
+                &peer_addr.to_string(),
+            );
+
             // Clean up persisted state
             let _ = delete_state(&tid).await;
 
@@ -460,21 +550,26 @@ fn hostname() -> String {
         .unwrap_or_else(|_| "unknown".to_string())
 }
 
-/// Extract a tar archive, then remove it.
+/// Extract a tar (optionally gzip-compressed) archive, then remove it.
 async fn extract_archive(archive_path: &Path) -> anyhow::Result<()> {
     let data = tokio::fs::read(archive_path).await?;
     let parent = archive_path
         .parent()
         .unwrap_or_else(|| Path::new("."));
 
-    let mut archive = tar::Archive::new(std::io::Cursor::new(&data[..]));
+    // Detect gzip by magic bytes (0x1f 0x8b)
+    let reader: Box<dyn std::io::Read + Send> = if data.len() >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+        Box::new(flate2::read::GzDecoder::new(std::io::Cursor::new(&data[..])))
+    } else {
+        Box::new(std::io::Cursor::new(&data[..]))
+    };
+
+    let mut archive = tar::Archive::new(reader);
     archive.unpack(parent)?;
 
     // Remove the archive file after extraction
     tokio::fs::remove_file(archive_path).await?;
 
-    info!(
-        "Extracted archive to {parent:?} — removed {archive_path:?}",
-    );
+    info!("Extracted archive to {parent:?} — removed {archive_path:?}");
     Ok(())
 }

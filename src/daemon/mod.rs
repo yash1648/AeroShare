@@ -181,6 +181,14 @@ pub struct DaemonState {
     pub output_dir: PathBuf,
     /// Temp files for in-progress transfers (cleaned up on shutdown).
     pub temp_files: Vec<PathBuf>,
+
+    // ── Receive filters ────────────────────────────────────────────────
+    /// Auto-accept incoming transfers without prompting.
+    pub receive_auto_accept: bool,
+    /// Only accept from this peer fingerprint (hex-encoded Noise public key).
+    pub receive_from: Option<String>,
+    /// Reject transfers larger than this many bytes (0 = unlimited).
+    pub receive_max_size: u64,
 }
 
 /// The daemon runtime — owns all subsystems and runs the event loop.
@@ -190,12 +198,41 @@ pub struct Daemon {
     listener: Listener,
 }
 
+// ─── systemd integration ─────────────────────────────────────────────────
+
+/// Notify systemd that the service is ready (if built with `systemd` feature).
+#[cfg(feature = "systemd")]
+fn sd_notify_ready() {
+    match sd_notify::notify(&[sd_notify::NotifyState::Ready]) {
+        Ok(()) => info!("systemd notified: READY=1"),
+        Err(e) => debug!("systemd notify (likely not running under systemd): {e}"),
+    }
+}
+
+/// Notify systemd that the service is stopping.
+#[cfg(feature = "systemd")]
+fn sd_notify_stopping() {
+    let _ = sd_notify::notify(&[sd_notify::NotifyState::Stopping]);
+}
+
+#[cfg(not(feature = "systemd"))]
+fn sd_notify_ready() {}
+#[cfg(not(feature = "systemd"))]
+fn sd_notify_stopping() {}
+
 impl Daemon {
     /// Create and start a new daemon instance.
+    ///
+    /// * `receive_auto_accept` — accept transfers without prompting
+    /// * `receive_from` — only accept from this peer fingerprint
+    /// * `receive_max_size` — reject transfers above this many bytes (0 = unlimited)
     pub async fn start(
         port_range: &str,
         max_transfers: u32,
         output_dir: Option<String>,
+        receive_auto_accept: bool,
+        receive_from: Option<String>,
+        receive_max_size: u64,
     ) -> Result<Self> {
         info!("Starting AeroShare daemon...");
 
@@ -222,6 +259,9 @@ impl Daemon {
             hostname: hostname.clone(),
             output_dir: output_dir.clone(),
             temp_files: Vec::new(),
+            receive_auto_accept,
+            receive_from,
+            receive_max_size,
         }));
 
         // ── Start TCP listener ────────────────────────────────────────
@@ -245,6 +285,9 @@ impl Daemon {
             "Daemon started on port {port} — advertising as {hostname} (device: {device_id:.8})"
         );
         info!("Output directory: {output_dir:?}");
+
+        // Notify systemd (no-op if not running under systemd or feature disabled)
+        sd_notify_ready();
 
         Ok(Self {
             state,
@@ -329,6 +372,8 @@ impl Daemon {
                 }
             }
         }
+
+        sd_notify_stopping();
 
         // Cancel background tasks
         mdns_handle.abort();
