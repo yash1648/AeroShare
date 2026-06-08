@@ -4,60 +4,197 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange)](https://www.rust-lang.org/)
-[![Status: Alpha](https://img.shields.io/badge/status-alpha-yellow)](docs/Development-Roadmap.md)
-
----
-
-## The Problem
-
-Moving files between machines in the same room is still painful:
-- **USB drives** — sneakernet for the 21st century
-- **Cloud uploads** — slow, needs internet, privacy risk
-- **`nc` / `scp`** — need IP addresses, no auto-discovery
-- **AirDrop** — Apple only, no Linux
-
-**AeroShare fixes this.** Install once, discover peers automatically, transfer files at full LAN speed with encryption.
-
----
-
-## Features
-
-### Phase 1 — Core Protocol ✅
-- 🔍 **Zero-config discovery** — mDNS/DNS-SD auto-finds peers on the LAN
-- 🔒 **End-to-end encryption** — Noise Protocol XX handshake with ChaCha20-Poly1305
-- 📦 **Chunked transfer** — 64 KB chunks with per-chunk ACK
-- ✅ **Checksum verification** — SHA-256 ensures file integrity
-- 🖥️ **CLI-first** — 5 working commands (`daemon`, `discover`, `send`, `receive`, `version`)
-
-### Phase 2 — Reliability (In Progress)
-- ⏸️ Transfer resume (interrupted transfers pick up where they left off)
-- 📊 Progress bar
-- ⚙️ Config file (`~/.config/aeroshare/config.toml`)
-- 📋 Transfer history
-- 🚦 `status` and `cancel` commands
+[![Version](https://img.shields.io/badge/version-1.0.0-green)](docs/Development-Roadmap.md)
 
 ---
 
 ## Quick Start
 
 ```bash
-# Build
+# 1. Build (two machines on the same LAN)
+git clone https://github.com/yash1648/aeroshare.git
+cd aeroshare
 cargo build --release
 
-# Start daemon (Terminal 1)
+# 2. Machine A — start the daemon
 ./target/release/aeroshare daemon
 
-# Discover peers (Terminal 2)
-./target/release/aeroshare discover
-
-# Send a file
-./target/release/aeroshare send ~/photo.jpg --to "office-pc"
-
-# See version
-./target/release/aeroshare version
+# 3. Machine B — discover and send
+./target/release/aeroshare discover                      # find peers
+./target/release/aeroshare send ~/photo.jpg --to "pc-a"  # send file
+# File lands at ~/Downloads/AeroShare/photo.jpg on Machine A
 ```
 
-> **Tip**: Test on localhost first — `aeroshare send ./file --to "$(hostname)"` will discover itself via mDNS.
+> **Tip**: Test locally first — `aeroshare send ./file --to "$(hostname)"` discovers itself via mDNS.
+
+---
+
+## Full Usage Guide
+
+### 🔍 Discover Peers
+
+```bash
+# Quick scan (3 seconds)
+aeroshare discover
+
+# Live watch mode (updates as peers appear/disappear)
+aeroshare discover --watch
+
+# JSON output for scripting
+aeroshare discover --json | jq '.[].hostname'
+```
+
+### 📤 Send Files
+
+```bash
+# Single file
+aeroshare send ./document.pdf --to "office-pc"
+
+# Multiple files (auto-bundled into tar)
+aeroshare send a.txt b.txt c.txt --to "server"
+
+# Directory (auto-archived to tar, extracted on receive)
+aeroshare send ./my-project/ --to "laptop"
+
+# With gzip compression
+aeroshare send ./my-project/ --compress --to "laptop"
+
+# With bandwidth limit (500 KB/s)
+aeroshare send ./big-file.iso --to "server" --speed-limit 500
+
+# Skip discovery — direct IP
+aeroshare send ./file.txt --ip 192.168.1.42 --port 54231
+```
+
+### 📥 Receive Files
+
+```bash
+# Default (downloads to ~/Downloads/AeroShare/)
+aeroshare receive
+
+# Custom output directory
+aeroshare receive --output ~/Incoming/
+
+# Only accept from a specific peer (by fingerprint)
+aeroshare receive --from "a1b2c3d4e5f6..."
+
+# Max file size (reject files over 100 MB)
+aeroshare receive --max-size 104857600
+
+# Auto-accept without prompting
+aeroshare receive --auto-accept
+```
+
+### 🖥️ Terminal UI
+
+```bash
+# Launch the TUI (daemon runs in background)
+aeroshare tui
+
+# With filters
+aeroshare tui --auto-accept --max-size 1G
+
+# Panels: [1] Peers  [2] Transfers  [3] Help  [Tab] Next  [q] Quit
+```
+
+### ⚙️ Daemon Management
+
+```bash
+# Foreground (Ctrl+C to stop)
+aeroshare daemon
+
+# Background daemon
+aeroshare daemon --background --pid-file /tmp/aeroshare.pid
+
+# Custom port range and max concurrent transfers
+aeroshare daemon --port-range 50000-51000 --max-transfers 8
+
+# Check status
+aeroshare status
+
+# Cancel transfers
+aeroshare cancel --all                          # cancel everything
+aeroshare cancel --id "550e8400-e29b-..."       # cancel by ID
+aeroshare cancel --peer "office-pc"             # cancel by peer
+```
+
+### 📋 History
+
+```bash
+# Last 10 transfers
+aeroshare history
+
+# Last 50
+aeroshare history --limit 50
+
+# Filter by direction
+aeroshare history --direction send
+aeroshare history --direction receive
+
+# JSON output
+aeroshare history --limit 5 --json | jq '.[].file_name'
+```
+
+### ⚙️ Configuration
+
+```bash
+# View current config
+aeroshare config show
+
+# Set values
+aeroshare config set download-dir ~/Downloads
+aeroshare config set port-range 50000-51000
+aeroshare config set max-transfers 8
+
+# Reset to defaults
+aeroshare config reset
+```
+
+### 🐚 Shell Completions
+
+```bash
+# Bash
+aeroshare completions bash > ~/.aeroshare-completion.bash
+echo "source ~/.aeroshare-completion.bash" >> ~/.bashrc
+
+# Zsh
+aeroshare completions zsh > ~/.aeroshare-completion.zsh
+echo "source ~/.aeroshare-completion.zsh" >> ~/.zshrc
+
+# Fish
+aeroshare completions fish > ~/.config/fish/completions/aeroshare.fish
+```
+
+### 📖 Man Page
+
+```bash
+aeroshare man                    # print to stdout
+aeroshare man --output aeroshare.1    # save to file
+man -l aeroshare.1               # view with man
+```
+
+---
+
+## Feature Flags
+
+```bash
+# Minimal (core CLI only)
+cargo build --release
+
+# Everything
+cargo build --release --features full
+
+# Selectively
+cargo build --release --features "tui notify"
+cargo build --release --features "tui systemd"
+```
+
+| Feature | Enables | Dependencies |
+|---|---|---|
+| `tui` | Terminal UI (`aeroshare tui`) | ratatui, crossterm |
+| `notify` | Desktop notifications on transfer | notify-rust |
+| `systemd` | systemd `Type=notify` integration | sd-notify |
+| `full` | All of the above | — |
 
 ---
 
@@ -97,21 +234,18 @@ cargo build --release
 | **Snapdrop** | No browser, no size limit, persistent daemon |
 | **rsync** | Auto-discovery, one-shot send |
 
-See [[docs/Research/Alternatives.md]] for the full comparison.
-
 ---
 
 ## Documentation
 
 | Doc | What's In It |
 |---|---|
+| [CLI Reference](docs/CLI-Reference.md) | All commands, flags, and examples |
 | [Architecture](docs/Architecture.md) | System design, layers, module structure |
 | [Protocol](docs/Protocol.md) | Wire format, frame types, encryption |
 | [Discovery](docs/Discovery.md) | mDNS/DNS-SD peer discovery |
-| [CLI Reference](docs/CLI-Reference.md) | Commands, flags, examples |
 | [Building](docs/Building.md) | Build, test, cross-compile |
 | [Roadmap](docs/Development-Roadmap.md) | Phases, milestones, status |
-| [Decisions](docs/Research/Decisions.md) | Architecture Decision Records |
 
 ---
 
@@ -126,28 +260,16 @@ cd aeroshare
 cargo build --release
 ```
 
-See [Building.md](docs/Building.md) for details on feature flags and cross-compilation.
-
 ---
 
 ## Project Status
 
 | Phase | Status | What |
 |---|---|---|
-| **Phase 1** — Core Protocol | ✅ Complete | Discover, connect, encrypt, transfer, verify |
-| **Phase 2** — Reliability | 🟡 In Progress | Resume, progress, config, history |
-| **Phase 3** — Polish | ⬜ Future | TUI, packages, cross-platform testing |
-| **Phase 4** — Advanced | ⬜ Future | Multicast, sync, NAT traversal |
-
----
-
-## Contributing
-
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
-
-- **Issues**: Bug reports and feature requests
-- **PRs**: Code contributions following existing patterns
-- **Feedback**: Architecture, usability, performance
+| **Phase 1** — Core Protocol | ✅ Complete | mDNS, Noise, chunked transfer, SHA-256 |
+| **Phase 2** — Reliability & UX | ✅ Complete | Resume, progress, config, history, folders |
+| **Phase 3** — Polish | ✅ Complete | TUI, notifications, systemd, packaging |
+| **v1.0.0** | 🚀 **Released** | All core features, ready for daily use |
 
 ---
 

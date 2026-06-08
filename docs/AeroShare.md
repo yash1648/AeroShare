@@ -8,17 +8,15 @@
 
 **Problem**: Moving files between machines in the same room still involves USB drives, cloud uploads, or fiddling with IP addresses. AeroShare fixes that.
 
-**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes a clean CLI interface.
+**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes a clean CLI interface (and optional TUI).
 
 ---
 
 ## Current Status
 
-> **Phase 1 (Core Protocol) — Complete** ✅
-> **Phase 2 (Reliability & UX) — Complete** ✅
-> **Phase 3 (Polish & Cross-Platform) — In Progress** 🟡
+> **v1.0.0 — Released** 🚀
 
-### Phase 1 — Core Protocol
+### Phase 1 — Core Protocol ✅
 - ✅ mDNS peer discovery — register and find peers on the LAN
 - ✅ TCP listener with dynamic port binding and concurrent connections
 - ✅ Noise Protocol XX handshake with persistent identity keys
@@ -27,20 +25,32 @@
 - ✅ SHA-256 checksum verification with corrupted-file deletion
 - ✅ CLI: `daemon`, `discover`, `send`, `receive`, `version`
 
-### Phase 2 — Reliability & UX
+### Phase 2 — Reliability & UX ✅
 - ✅ TOML config file (`~/.config/aeroshare/config.toml`) with `config show/set/reset`
 - ✅ Configurable output directory with `~` expansion
 - ✅ Graceful shutdown with temp file cleanup
 - ✅ Timeouts on frame reads (60s) and handshakes (30s)
 - ✅ Progress bar (`--progress`) with indicatif
 - ✅ `discover --watch` for live peer monitoring
-- ✅ Transfer resume — state saved per-chunk, resumable via resume state files
-- ✅ `status` command — daemon info, incomplete transfers, peer scan
-- ✅ `cancel` command — cancel by ID, peer, or all
-- ✅ Daemon IPC via file-based state (`daemon.json`, `cancel.json`)
+- ✅ Transfer resume — state saved per-chunk
+- ✅ `status` / `cancel` commands — daemon IPC via file-based state
 - ✅ Transfer history log (`~/.local/share/aeroshare/history.jsonl`)
 - ✅ Folder transfer — auto-archives directories as tar before sending
 - ✅ `history` command — view completed transfers with filtering
+
+### Tier 2 (v1 Preparation) ✅
+- ✅ `--compress` — gzip directory archives before send
+- ✅ `--speed-limit` — bandwidth throttling in KB/s
+- ✅ `--background` / `--pid-file` — detached daemon with PID tracking
+- ✅ `--auto-accept` / `--from` / `--max-size` — receive-side filters
+
+### Phase 3 — Polish & Packaging ✅
+- ✅ TUI with ratatui (peers, transfers, help panels)
+- ✅ Desktop notifications via notify-rust
+- ✅ systemd service integration (`Type=notify`)
+- ✅ Shell completions (bash, zsh, fish, powershell, elvish)
+- ✅ Man page generation
+- ✅ Homebrew formula + AUR PKGBUILD
 
 ---
 
@@ -50,7 +60,7 @@
 |---|---|
 | Upload to Drive → download → delete | Direct LAN speed |
 | WhatsApp compresses quality | Full quality transfer |
-| USB sneakernet for 10 machines | Broadcast to all at once |
+| USB sneakernet for 10 machines | Send to all at once |
 | No AirDrop equivalent on Linux | Works on everything |
 
 **Target users**: Students in hostels, office coworkers, IT admins, privacy-conscious users, anyone moving files between personal devices.
@@ -61,14 +71,12 @@
 
 | Note | What's In It |
 |---|---|
+| [[CLI-Reference]] | Commands, flags, examples |
 | [[Architecture]] | System design, layers, data flow |
 | [[Protocol]] | Wire format, chunking, checksums, resume |
 | [[Discovery]] | mDNS/DNS-SD peer discovery spec |
-| [[CLI-Reference]] | Commands, flags, examples |
 | [[Development-Roadmap]] | Phases, milestones, current status |
 | [[Building]] | Build from source, dependencies |
-| [[Alternatives]] | Comparison with existing tools |
-| [[Decisions]] | Architecture Decision Records |
 
 ---
 
@@ -82,28 +90,9 @@
 | Transfer protocol | Custom over TCP | Full control over reliability |
 | Encryption | Noise Protocol (`snowstorm`) | Lightweight, modern E2E |
 | CLI | `clap` | Ergonomics, auto-completions |
-| TUI (optional) | `ratatui` | Interactive terminal UI (Phase 3) |
-
----
-
-## Quick Start
-
-```bash
-# Build from source
-cargo build --release
-
-# Start daemon (foreground, Ctrl+C to stop)
-./target/release/aeroshare daemon
-
-# In another terminal, discover peers on the LAN
-./target/release/aeroshare discover
-
-# Send a file to a peer
-./target/release/aeroshare send ~/photo.jpg --to "office-pc"
-
-# Or receive (runs daemon in receive mode)
-./target/release/aeroshare receive
-```
+| TUI (optional) | `ratatui` | Interactive terminal UI |
+| Notifications (optional) | `notify-rust` | Cross-platform desktop alerts |
+| Systemd (optional) | `sd-notify` | Linux service integration |
 
 ---
 
@@ -119,6 +108,4 @@ cargo build --release
 
 ## Related
 
-- [[Daily-Diary-AI]] — Previous Spring Boot + AI project
-- [[RustAssistant]] — Previous Rust async pipeline project
-- [[Open-Source-Guide]] — Contribution patterns
+- [[Development-Roadmap]] — Future plans

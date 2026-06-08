@@ -20,7 +20,7 @@ AeroShare uses **pure Rust cryptography** (via `snowstorm` → `snow` → RustCr
 | Dependency | For |
 |---|---|
 | `ratatui` | TUI mode (`--features tui`) |
-| `libnotify` | Desktop notifications (`--features notify`) |
+| `libdbus` (Linux) | Desktop notifications (`--features notify`) — uses notify-rust via D-Bus |
 | `systemd-dev` | Systemd service integration (`--features systemd`) |
 
 ---
@@ -155,6 +155,10 @@ aeroshare/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── rust-toolchain.toml       # Pinned stable channel
+├── contrib/
+│   ├── aeroshare.service     # systemd unit file
+│   ├── aeroshare.rb          # Homebrew formula
+│   └── PKGBUILD              # AUR package
 ├── src/
 │   ├── main.rs               # Entrypoint
 │   ├── daemon/               # Daemon orchestrator
@@ -162,10 +166,11 @@ aeroshare/
 │   ├── transfer/             # TCP transfer + protocol
 │   ├── crypto/               # Noise encryption + key management
 │   ├── cli/                  # CLI commands + dispatch
+│   ├── notify.rs             # Desktop notifications (feature-gated)
 │   └── tui/                  # Terminal UI (feature-gated)
 ├── test-data/                # Test fixtures (create yourself)
 ├── docs/                     # Documentation
-└── README.md
+└── README.md                 # ← Start here
 ```
 
 ---
