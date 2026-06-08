@@ -215,6 +215,13 @@ pub struct ResumeResponsePayload {
     pub resume_from_index: u64,
 }
 
+/// Chunk data or ACK payload (reused for both directions).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkAckPayload {
+    pub index: u64,
+    pub data: Vec<u8>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

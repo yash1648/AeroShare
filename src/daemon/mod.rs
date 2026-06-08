@@ -86,7 +86,7 @@ impl Daemon {
         let mdns_receiver = self.mdns.subscribe();
         let state = self.state.clone();
 
-        // Spawn mDNS event handler
+        // Spawn mDNS event handler — updates peer table from mDNS events
         let mdns_handle = {
             let state = state.clone();
             tokio::spawn(async move {
@@ -115,39 +115,43 @@ impl Daemon {
             }
         });
 
-        // ── Accept loop for incoming transfers ────────────────────────
-        let _accept_state = state.clone();
-        let accept_handle = tokio::spawn(async move {
-            // TODO: Phase 1 Step 3+ — handle incoming connections
-            // For now this is a placeholder that will be wired when we
-            // implement the transfer protocol.
-            loop {
-                tokio::time::sleep(tokio::time::Duration::from_secs(3600)).await;
-            }
-        });
+        // ── Accept loop (runs in the main task via select!) ─────────────
+        // We can't spawn this because Listener accept needs &self.
+        // Instead, we use select! to multiplex accept with shutdown.
 
-        // ── Wait for Ctrl+C ───────────────────────────────────────────
-        signal::ctrl_c().await?;
-        info!("Shutdown signal received, stopping daemon...");
+        info!("Daemon running — waiting for connections (Ctrl+C to stop)");
+
+        loop {
+            tokio::select! {
+                // Accept an incoming connection
+                result = self.listener.accept() => {
+                    match result {
+                        Ok((stream, addr)) => {
+                            let state = state.clone();
+                            tokio::spawn(async move {
+                                crate::transfer::handler::handle_incoming(stream, addr, state).await;
+                            });
+                        }
+                        Err(e) => {
+                            tracing::warn!("Accept error: {e}");
+                        }
+                    }
+                }
+
+                // Wait for Ctrl+C
+                _ = signal::ctrl_c() => {
+                    info!("Shutdown signal received, stopping daemon...");
+                    break;
+                }
+            }
+        }
 
         // Cancel background tasks
         mdns_handle.abort();
         expiry_handle.abort();
-        accept_handle.abort();
-
-        // Clean shutdown of mDNS
-        // Note: we can't easily call self.mdns.shutdown() here due to borrow
-        // constraints, but the drop implementation handles it.
 
         info!("Daemon stopped");
         Ok(())
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        // MdnsService shutdown happens here via its own Drop
-        info!("Cleaning up daemon resources...");
     }
 }
 

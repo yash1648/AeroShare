@@ -81,18 +81,48 @@ async fn cmd_discover(args: commands::DiscoverArgs) -> anyhow::Result<()> {
 }
 
 /// `aeroshare send` — send a file to a peer.
-async fn cmd_send(_args: commands::SendArgs) -> anyhow::Result<()> {
-    tracing::info!("Sending file...");
-    // TODO: Phase 1 — TCP connect + Noise handshake + chunked transfer
-    eprintln!("🚧 send command — not yet implemented");
-    Ok(())
+async fn cmd_send(args: commands::SendArgs) -> anyhow::Result<()> {
+    use crate::crypto::keyring;
+    use crate::transfer::handler::send_file;
+
+    let file_path = std::path::PathBuf::from(&args.paths[0]);
+    if !file_path.exists() {
+        anyhow::bail!("File not found: {}", file_path.display());
+    }
+
+    // Resolve peer: by IP or by name (via mDNS)
+    let addr = resolve_peer(args.ip.as_deref(), args.port, args.to.as_deref()).await?;
+
+    tracing::info!("Connecting to {addr}...");
+
+    let stream = crate::transfer::tcp::connect(addr).await?;
+
+    // Load keypair for identity
+    let keypair = keyring::load_or_generate_keypair()?;
+
+    let result = send_file(stream, addr, &file_path, Some(&keypair.private)).await;
+    match &result {
+        Ok(_) => tracing::info!("Transfer complete!"),
+        Err(e) => tracing::error!("Transfer failed: {e}"),
+    }
+    result
 }
 
-/// `aeroshare receive` — receive files (auto-started by daemon).
-async fn cmd_receive(_args: commands::ReceiveArgs) -> anyhow::Result<()> {
-    tracing::info!("Receiving file...");
-    // TODO: Phase 1 — Accept incoming transfer
-    eprintln!("🚧 receive command — not yet implemented");
+/// `aeroshare receive` — receive files (runs daemon in receive mode).
+async fn cmd_receive(args: commands::ReceiveArgs) -> anyhow::Result<()> {
+    use tracing::info;
+
+    // For Phase 1, receive runs the daemon which handles incoming transfers
+    info!(
+        "Waiting for incoming transfers (output: {})...",
+        args.output_dir
+    );
+    info!("Run 'aeroshare send <file> --to <this-host>' on the other machine");
+
+    // Start daemon with default port range. In Phase 2 this will respect
+    // the output directory and accept-from filters.
+    let daemon = Daemon::start("49152-65535", 4).await?;
+    daemon.run().await?;
     Ok(())
 }
 
@@ -178,6 +208,55 @@ fn print_peer_table(peers: &[crate::discovery::peer::Peer]) {
         "", "", "", ""
     );
     println!("{} peer(s) found", peers.len());
+}
+
+/// Resolve a peer address from an IP or display name via mDNS.
+async fn resolve_peer(
+    ip: Option<&str>,
+    port: Option<u16>,
+    name: Option<&str>,
+) -> anyhow::Result<std::net::SocketAddr> {
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    if let Some(ip_str) = ip {
+        let port = port.unwrap_or(54231);
+        return Ok(SocketAddr::new(
+            ip_str
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Invalid IP: {ip_str}"))?,
+            port,
+        ));
+    }
+
+    if let Some(name) = name {
+        let daemon = mdns_sd::ServiceDaemon::new()
+            .map_err(|e| anyhow::anyhow!("mDNS error: {e}"))?;
+        let receiver = daemon
+            .browse("_aeroshare._tcp.local.")
+            .map_err(|e| anyhow::anyhow!("mDNS browse error: {e}"))?;
+
+        let mut found_addr = None;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if let Ok(event) = receiver.recv_timeout(remaining) {
+                if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
+                    if peer.display_name == name || peer.hostname == name {
+                        found_addr = Some(SocketAddr::new(peer.ip.into(), peer.port));
+                        break;
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        daemon.shutdown().ok();
+
+        return found_addr.ok_or_else(|| anyhow::anyhow!("Peer '{name}' not found on the network"));
+    }
+
+    anyhow::bail!("Specify a peer with --to <name> or --ip <address>");
 }
 
 /// Return the Rust compiler version string at compile time.

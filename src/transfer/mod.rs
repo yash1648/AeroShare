@@ -3,6 +3,7 @@
 //! After a Noise Protocol handshake, all frames are encrypted.
 
 pub mod chunk;
+pub mod handler;
 pub mod protocol;
 pub mod resume;
 pub mod tcp;
