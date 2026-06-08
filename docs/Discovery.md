@@ -16,7 +16,7 @@ Each AeroShare instance registers as:
 
 ```
 Service type:  _aeroshare._tcp.local.
-Instance name: <hostname>-<random_suffix>
+Instance name: aeroshare-<hostname>
 Port:          <dynamic, 49152-65535>
 ```
 
@@ -27,14 +27,15 @@ Port:          <dynamic, 49152-65535>
 | `os` | Operating system | `linux`, `macos`, `windows` |
 | `version` | AeroShare version | `0.1.0` |
 | `hostname` | Machine hostname | `yash-laptop` |
-| `capabilities` | Feature flags | `encrypted,resume,multicast` |
-| `device_id` | Static identity fingerprint (SHA-256 of public key) | `a1b2c3d4...` |
+| `capabilities` | Feature flags | `encrypted,resume` |
+| `device_id` | SHA-256 fingerprint of static public key | `a1b2c3d4...` |
 
 ### Example mDNS Record
 
 ```
-aeroshare-yash-laptop._aeroshare._tcp.local.
+aeroshare-yash-laptop.local. _aeroshare._tcp.local.
     TXT "os=linux" "version=0.1.0" "hostname=yash-laptop"
+         "capabilities=encrypted,resume" "device_id=a1b2..."
     SRV 0 0 54231 yash-laptop.local.
     A   192.168.1.42
 ```
@@ -48,24 +49,15 @@ Daemon Start
      │
      ├──► Register _aeroshare._tcp.local. (announce presence)
      │
-     ├──► Query _aeroshare._tcp.local. (find existing peers)
+     ├──► Browse _aeroshare._tcp.local. (find existing peers)
      │       │
      │       ▼
-     │   Receive responses ──► Add to peer list
+     │   ServiceResolved events ──► Convert to Peer ──► upsert into PeerTable
      │
-     └──► Listen for new registrations
+     └──► Subscribe to live browse events
              │
              ▼
-         New peer joins ──► Add to peer list ──► Notify UI
-```
-
-### Probe (Startup)
-```rust
-// Pseudo-code
-service.register("_aeroshare._tcp.local", port, txt_records)?;
-for response in service.query("_aeroshare._tcp.local", Duration::from_secs(3)) {
-    peer_list.insert(Peer::from(response));
-}
+         New peer joins ──► upsert into PeerTable
 ```
 
 ---
@@ -74,11 +66,10 @@ for response in service.query("_aeroshare._tcp.local", Duration::from_secs(3)) {
 
 | Event | Action |
 |---|---|
-| **New peer discovered** | Add to `peer_list`, fire `PeerDiscovered` event |
-| **Peer responds to query** | Update TTL, refresh timestamp |
-| **TTL expires** (no response) | Mark as `Unreachable`, keep in list for 30s |
-| **Peer sends goodbye** (TTL=0) | Remove from `peer_list` immediately |
-| **Peer goes silent** (>30s) | Remove from `peer_list`, fire `PeerLost` event |
+| **ServiceResolved** event received | Convert to `Peer`, `upsert` into `PeerTable` |
+| **Peer responds** to ongoing browse | Update `last_seen_epoch`, set `is_reachable = true` |
+| **TTL expires** (>30s since last seen) | Periodic expiry task removes stale peers |
+| **Peer goes silent** | Evicted after 30s by expiry timer (runs every 15s) |
 
 ---
 
@@ -87,20 +78,20 @@ for response in service.query("_aeroshare._tcp.local", Duration::from_secs(3)) {
 ```rust
 #[derive(Clone, Serialize, Deserialize)]
 struct Peer {
-    id: PeerId,                    // device_id from TXT record
+    id: PeerId,                          // device_id from TXT record
     hostname: String,
-    display_name: String,          // "Yash's Laptop"
+    display_name: String,                // Same as hostname (Phase 1)
     ip: Ipv4Addr,
     port: u16,
     os: String,
     version: semver::Version,
     capabilities: HashSet<Capability>,
-    last_seen: Instant,
+    last_seen_epoch: u64,                // Unix timestamp (not Instant)
     is_reachable: bool,
 }
 
 #[derive(Hash, Eq, PartialEq, Serialize, Deserialize)]
-struct PeerId(String);  // SHA-256 of static public key
+struct PeerId(String);                   // SHA-256 fingerprint of public key
 
 enum Capability {
     Encrypted,
@@ -119,48 +110,22 @@ enum Capability {
 aeroshare discover
 
 # Output:
-# ┌─────────────────────┬──────────┬──────────┬────────┐
-# │ Name                │ IP       │ OS       │ Status │
-# ├─────────────────────┼──────────┼──────────┼────────┤
-# │ Yash's Laptop       │ 192.168. │ linux    │ Online │
-# │                     │ 1.42     │          │        │
-# │ Office-PC           │ 192.168. │ windows  │ Online │
-# │                     │ 1.15     │          │        │
-# │ Media-Server        │ 192.168. │ linux    │ Away   │
-# │                     │ 1.200    │          │        │
-# └─────────────────────┴──────────┴──────────┴────────┘
+# ┌──────────────┬───────────────┬──────────┬──────────┐
+# │ Name         │ IP            │ OS       │ Status   │
+# ├──────────────┼───────────────┼──────────┼──────────┤
+# │ yash-laptop  │ 192.168.1.42  │ linux    │ Online   │
+# │ office-pc    │ 192.168.1.15  │ windows  │ Online   │
+# └──────────────┴───────────────┴──────────┴──────────┘
+# 2 peer(s) found
 
-# Continuous watch mode
-aeroshare discover --watch
+# JSON output (for scripting)
+aeroshare discover --json
 
 # Filter by OS
 aeroshare discover --os linux
 
-# Show details
-aeroshare discover --verbose
-```
-
----
-
-## TUI Integration
-
-In TUI mode, peers appear in a live-updating sidebar:
-
-```
-┌─────────────────────────────────┐
-│  AeroShare v0.1.0              │
-│  ┌───────────────────────────┐  │
-│  │ Connected Peers (3)       │  │
-│  │ ● Yash's Laptop   [linux] │  │
-│  │ ● Office-PC      [win]   │  │
-│  │ ○ Media-Server   [linux] │  │
-│  └───────────────────────────┘  │
-│  ┌───────────────────────────┐  │
-│  │ Select peer → [Enter]     │  │
-│  │ Send file   → [Ctrl+S]    │  │
-│  │ Refresh     → [R]         │  │
-│  └───────────────────────────┘  │
-└─────────────────────────────────┘
+# Longer discovery timeout
+aeroshare discover --timeout 5
 ```
 
 ---

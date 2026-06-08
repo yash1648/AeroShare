@@ -6,7 +6,7 @@
 
 ## Overview
 
-AeroShare uses a **simple binary protocol** over TCP. After a Noise Protocol handshake establishes an encrypted channel, all frames are encrypted with ChaCha20-Poly1305.
+AeroShare uses a **simple binary protocol** over TCP. After a Noise Protocol handshake establishes an encrypted channel, all frames are encrypted with ChaCha20-Poly1305. Payloads are serialized with **bincode** (compact binary, not JSON).
 
 ---
 
@@ -23,7 +23,6 @@ AeroShare uses a **simple binary protocol** over TCP. After a Noise Protocol han
 │                 Payload (variable)                 │
 │         (encrypted after Noise handshake)          │
 └───────────────────────────────────────────────────┘
-│◄─────────── Encrypted with ChaCha20-Poly1305 ────────────►│
 ```
 
 ### Header Fields
@@ -39,18 +38,20 @@ AeroShare uses a **simple binary protocol** over TCP. After a Noise Protocol han
 
 ## Frame Types
 
-| Type | Code | Direction | Payload |
+| Type | Code | Direction | Payload (bincode) |
 |---|---|---|---|
-| `Metadata` | `0x01` | Sender → Receiver | File metadata JSON |
-| `Ready` | `0x02` | Receiver → Sender | Empty (ready for chunks) |
-| `Chunk` | `0x03` | Sender → Receiver | Binary chunk data |
-| `ChunkAck` | `0x04` | Receiver → Sender | Chunk index (LE u64) |
-| `FinalChecksum` | `0x05` | Sender → Receiver | 32 bytes (SHA-256) |
-| `VerifyOk` | `0x06` | Receiver → Sender | Empty (transfer complete) |
+| `Metadata` | `0x01` | Sender → Receiver | `FileMetadata` struct |
+| `Ready` | `0x02` | Receiver → Sender | Empty |
+| `Chunk` | `0x03` | Sender → Receiver | `ChunkAckPayload` (index + data) |
+| `ChunkAck` | `0x04` | Receiver → Sender | `ChunkAckPayload` (index only) |
+| `FinalChecksum` | `0x05` | Sender → Receiver | SHA-256 hex string |
+| `VerifyOk` | `0x06` | Receiver → Sender | Empty |
 | `VerifyFail` | `0x07` | Receiver → Sender | Error message string |
 | `Cancel` | `0x08` | Either | Reason string |
-| `ResumeRequest` | `0x09` | Receiver → Sender | Resume state JSON |
-| `ResumeResponse` | `0x0A` | Sender → Receiver | Resume grant JSON |
+| `ResumeRequest` | `0x09` | Receiver → Sender | `ResumeRequestPayload` (unwired) |
+| `ResumeResponse` | `0x0A` | Sender → Receiver | `ResumeResponsePayload` (unwired) |
+
+> **Note**: `ResumeRequest` and `ResumeResponse` types are defined in code but the resume logic is not yet wired. They are reserved for Phase 2.
 
 ---
 
@@ -64,56 +65,41 @@ Sender                                    Receiver
   │──── Noise XX Handshake ─────────────────►│
   │◄───────────────────────────────────────  │
   │                                          │
-  │──── Frame: Metadata(FileInfo JSON) ─────►│
-  │                                          │  Validate path,
-  │                                          │  check disk space
+  │──── Frame: Metadata(bincode) ───────────►│
+  │                                          │  Deserialize FileMetadata
   │◄──── Frame: Ready ──────────────────────│
   │                                          │
   │  ────── Repeat for each chunk ──────     │
-  │──── Frame: Chunk(index, data) ──────────►│
-  │◄──── Frame: ChunkAck(index) ──────────── │  Write chunk to disk
+  │──── Frame: Chunk(index, data) ──────────►│  Encrypts ChunkAckPayload
+  │◄──── Frame: ChunkAck(index) ──────────── │  Writes chunk to file
   │                                          │
   │──── Frame: FinalChecksum(sha256) ───────►│
-  │                                          │  Verify file hash
-  │◄──── Frame: VerifyOk ───────────────────│
-  │                                          │
+  │                                          │  Compute SHA-256 of file
+  │◄──── Frame: VerifyOk / VerifyFail ──────│
+  │                                          │  Delete file if mismatch
   │──── Close ──────────────────────────────►│
 ```
 
-### Resumed Transfer
+### All frames after the handshake are encrypted
 
-```
-Sender                                    Receiver
-  │                                          │
-  │──── Noise XX Handshake ─────────────────►│
-  │◄───────────────────────────────────────  │
-  │                                          │
-  │◄──── Frame: ResumeRequest ──────────────│
-  │       { file_id, chunks_received: [...] }│
-  │                                          │
-  │──── Frame: ResumeResponse ──────────────►│
-  │       { resume_from_index: 42 }          │
-  │                                          │
-  │──── Frame: Chunk(42, data) ─────────────►│  (resumes from chunk 42)
-  │  ...                                     │
-```
+The Noise session's `encrypt()` / `decrypt()` methods wrap each frame payload with ChaCha20-Poly1305. The 8-byte frame header (magic, version, type, length) is sent in the clear; only the payload body is encrypted.
 
 ---
 
-## Metadata JSON Schema
+## File Metadata (bincode struct)
 
-```json
-{
-    "protocol_version": 1,
-    "file_name": "vacation.jpg",
-    "file_size": 4194304,
-    "file_modified": 1717000000,
-    "total_chunks": 64,
-    "chunk_size": 65536,
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb924...",
-    "sender_name": "yash-laptop",
-    "sender_os": "linux",
-    "transfer_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+```rust
+struct FileMetadata {
+    protocol_version: u8,    // 1
+    file_name: String,       // "vacation.jpg"
+    file_size: u64,          // 4194304
+    file_modified: u64,      // Unix timestamp
+    total_chunks: u64,       // file_size / chunk_size, rounded up
+    chunk_size: u64,         // 65536
+    sha256: String,          // hex-encoded SHA-256 of entire file
+    sender_name: String,     // machine hostname
+    sender_os: String,       // "linux", "macos", "windows"
+    transfer_id: String,     // UUID v4
 }
 ```
 
@@ -122,10 +108,9 @@ Sender                                    Receiver
 ## Chunking Strategy
 
 - **Chunk size**: 64 KiB (65536 bytes) — balance of overhead vs throughput
-- **Chunk index**: 0-based, encoded as little-endian u64
-- **Max concurrent chunks**: 4 (configurable, tuned for gigabit LAN)
-- **ACK timeout**: 5 seconds before retransmit
-- **Max retries**: 3 before declaring chunk lost and canceling
+- **Chunk index**: 0-based, encoded in `ChunkAckPayload`
+- **ACK**: Synchronous per-chunk — sender waits for `ChunkAck` before sending next
+- **Encryption**: Each chunk payload is individually encrypted
 
 ---
 
@@ -133,26 +118,16 @@ Sender                                    Receiver
 
 | Scenario | Behavior |
 |---|---|
-| Chunk ACK timeout | Retransmit chunk (up to 3 times) |
-| Transfer interrupted | Save partial state, resume later |
-| Disk full on receiver | Send `Cancel` with "disk full" |
-| Checksum mismatch | Send `VerifyFail`, receiver deletes partial file |
-| Peer disconnects | Timeout after 30s, save resume state |
-
----
-
-## NAT / Subnet Considerations
-
-- **Same subnet**: Direct TCP connection
-- **Different subnet**: Not supported in v1 (may add NAT traversal later)
-- **IPv6**: Supported if both peers have IPv6 link-local addresses
-- **Firewall**: Uses dynamic high ports (49152–65535), UPnP not required
+| Peer disconnects mid-transfer | Error logged, connection dropped (resume: Phase 2) |
+| Disk full on receiver | Write fails, connection dropped |
+| Checksum mismatch | Send `VerifyFail`, delete partial file |
+| Invalid magic bytes | Frame rejected with error |
 
 ---
 
 ## Versioning
 
-Protocol version `0x01` is the initial release. Breaking changes increment the version byte. The magic bytes ensure non-AeroShare traffic is rejected immediately.
+Protocol version `0x01` is the initial release. Breaking changes increment the version byte. The magic bytes (`0xAE53`) ensure non-AeroShare traffic is rejected immediately.
 
 ---
 

@@ -8,7 +8,24 @@
 
 **Problem**: Moving files between machines in the same room still involves USB drives, cloud uploads, or fiddling with IP addresses. AeroShare fixes that.
 
-**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes a clean CLI/TUI interface.
+**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes a clean CLI interface.
+
+---
+
+## Current Status
+
+> **Phase 1 (Core Protocol) — Complete** ✅
+
+The foundation is built:
+- ✅ mDNS peer discovery — register and find peers on the LAN
+- ✅ TCP listener with dynamic port binding and concurrent connections
+- ✅ Noise Protocol XX handshake with persistent identity keys
+- ✅ Binary frame protocol (10 frame types) over encrypted channel
+- ✅ Chunked file transfer with per-chunk ACK (64 KB chunks)
+- ✅ SHA-256 checksum verification with corrupted-file deletion
+- ✅ CLI: `daemon`, `discover`, `send`, `receive`, `version`
+
+**Next**: Phase 2 — transfer resume, progress bar, config file, status monitoring.
 
 ---
 
@@ -34,7 +51,7 @@
 | [[Discovery]] | mDNS/DNS-SD peer discovery spec |
 | [[CLI-Reference]] | Commands, flags, examples |
 | [[Development-Roadmap]] | Phases, milestones, current status |
-| [[Building]] | Build from source, dependencies, cross-compile |
+| [[Building]] | Build from source, dependencies |
 | [[Alternatives]] | Comparison with existing tools |
 | [[Decisions]] | Architecture Decision Records |
 
@@ -50,28 +67,27 @@
 | Transfer protocol | Custom over TCP | Full control over reliability |
 | Encryption | Noise Protocol (`snowstorm`) | Lightweight, modern E2E |
 | CLI | `clap` | Ergonomics, auto-completions |
-| TUI (optional) | `ratatui` | Interactive terminal UI |
-| Dashboard (v2) | Spring Boot + WebSocket | Web-based peer management |
+| TUI (optional) | `ratatui` | Interactive terminal UI (Phase 3) |
 
 ---
 
 ## Quick Start
 
 ```bash
-# Install
-cargo install aeroshare
+# Build from source
+cargo build --release
 
-# Start daemon (background discovery + listener)
-aeroshare daemon
+# Start daemon (foreground, Ctrl+C to stop)
+./target/release/aeroshare daemon
 
-# List peers on LAN
-aeroshare discover
+# In another terminal, discover peers on the LAN
+./target/release/aeroshare discover
 
-# Send file to a peer
-aeroshare send ~/photos/vacation.jpg --to office-pc
+# Send a file to a peer
+./target/release/aeroshare send ~/photo.jpg --to "office-pc"
 
-# Receive folder
-aeroshare receive --output ~/Downloads/
+# Or receive (runs daemon in receive mode)
+./target/release/aeroshare receive
 ```
 
 ---
@@ -80,7 +96,7 @@ aeroshare receive --output ~/Downloads/
 
 1. **Zero configuration** — No IPs, no ports, no setup. Install and use.
 2. **Privacy first** — All transfers are peer-to-peer. Nothing touches the internet.
-3. **Resilient** — Resume interrupted transfers. Checksum every chunk.
+3. **Resilient** — Checksum every transfer. Chunked with ACK. (Resume: Phase 2)
 4. **Cross-platform** — Linux, macOS, Windows. One binary.
 5. **Extensible** — Protocol designed for future multicast, clipboard share, folder sync.
 
