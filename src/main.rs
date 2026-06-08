@@ -11,6 +11,7 @@
 
 mod cli;
 mod crypto;
+mod daemon;
 mod discovery;
 mod transfer;
 

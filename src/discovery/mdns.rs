@@ -80,7 +80,7 @@ impl MdnsService {
             match receiver.recv_timeout(remaining) {
                 Ok(event) => {
                     debug!("mDNS event: {event:?}");
-                    if let Some(peer) = peer_from_event(&event) {
+                    if let Some(peer) = event_to_peer(&event) {
                         peers.push(peer);
                     }
                 }
@@ -109,7 +109,7 @@ impl MdnsService {
 }
 
 /// Convert a `ServiceEvent` into a `Peer` if it contains valid AeroShare data.
-fn peer_from_event(event: &mdns_sd::ServiceEvent) -> Option<Peer> {
+pub fn event_to_peer(event: &mdns_sd::ServiceEvent) -> Option<Peer> {
     match event {
         mdns_sd::ServiceEvent::ServiceResolved(info) => {
             let hostname = info.get_hostname();
