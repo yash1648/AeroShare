@@ -53,6 +53,12 @@ semver = { version = "1", features = ["serde"] }
 # Hex encoding (fingerprints)
 hex = "0.4"
 
+# TOML config parsing
+toml = "0.8"
+
+# Progress bar
+indicatif = "0.17"
+
 # TUI (optional, Phase 3)
 ratatui = { version = "0.29", optional = true }
 

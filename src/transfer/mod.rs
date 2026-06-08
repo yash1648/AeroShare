@@ -15,6 +15,13 @@ use std::time::Instant;
 /// Unique identifier for a transfer session.
 pub type TransferId = uuid::Uuid;
 
+/// Progress update sent from the transfer handler to the UI.
+#[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+}
+
 /// Direction of a transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {

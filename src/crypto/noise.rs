@@ -2,6 +2,8 @@
 //!
 //! Uses the XX handshake pattern with ChaCha20-Poly1305 cipher.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use snowstorm::Builder as NoiseBuilder;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -17,9 +19,38 @@ use super::NoiseSession;
 /// Hash: SHA-256
 const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 
+/// Handshake timeout: 30 seconds.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+// ─── Timeout-wrapped variants (used in production) ─────────────────────
+
+/// Perform a Noise XX handshake as the **initiator** (sender side), with timeout.
+pub async fn initiator_handshake_timeout(
+    stream: &mut TcpStream,
+    private_key: Option<&[u8]>,
+) -> Result<NoiseSession> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, initiator_handshake(stream, private_key))
+        .await
+        .with_context(|| {
+            anyhow::anyhow!("Initiator handshake timed out after {HANDSHAKE_TIMEOUT:?}")
+        })?
+}
+
+/// Perform a Noise XX handshake as the **responder** (receiver side), with timeout.
+pub async fn responder_handshake_timeout(
+    stream: &mut TcpStream,
+    private_key: Option<&[u8]>,
+) -> Result<NoiseSession> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, responder_handshake(stream, private_key))
+        .await
+        .with_context(|| {
+            anyhow::anyhow!("Responder handshake timed out after {HANDSHAKE_TIMEOUT:?}")
+        })?
+}
+
+// ─── Core handshake implementations ────────────────────────────────────
+
 /// Perform a Noise XX handshake as the **initiator** (sender side).
-///
-/// Returns an encrypted session over the TCP stream.
 pub async fn initiator_handshake(
     stream: &mut TcpStream,
     private_key: Option<&[u8]>,
@@ -58,8 +89,6 @@ pub async fn initiator_handshake(
 }
 
 /// Perform a Noise XX handshake as the **responder** (receiver side).
-///
-/// Returns an encrypted session over the TCP stream.
 pub async fn responder_handshake(
     stream: &mut TcpStream,
     private_key: Option<&[u8]>,
@@ -96,4 +125,22 @@ pub async fn responder_handshake(
     debug!("Noise XX handshake complete (responder)");
 
     Ok(NoiseSession { transport })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_handshake_timeout_on_dead_addr() {
+        // Connecting to a non-listening port should fail quickly
+        let stream = TcpStream::connect("127.0.0.1:1").await;
+        if let Ok(mut s) = stream {
+            // If by some miracle we connected, handshake should eventually time out
+            let result =
+                tokio::time::timeout(Duration::from_secs(35), initiator_handshake_timeout(&mut s, None)).await;
+            assert!(result.is_err() || result.unwrap().is_err());
+        }
+        // If connection was refused, that's also valid — no panic
+    }
 }

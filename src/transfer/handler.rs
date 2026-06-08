@@ -9,17 +9,19 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use tokio::net::TcpStream;
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, RwLock};
 use tracing::{debug, error, info, warn};
 
-use crate::crypto::noise::{initiator_handshake, responder_handshake};
+use crate::crypto::noise::{initiator_handshake_timeout, responder_handshake_timeout};
 use crate::crypto::NoiseSession;
 use crate::daemon::DaemonState;
 use crate::transfer::chunk::total_chunks;
 use crate::transfer::protocol::{
-    read_frame, write_frame, ChunkAckPayload, FileMetadata, Frame, FrameType, CHUNK_SIZE,
+    read_frame_timeout, write_frame, ChunkAckPayload, FileMetadata, Frame, FrameType, CHUNK_SIZE,
+    FRAME_TIMEOUT,
 };
 use crate::transfer::TransferId;
+use crate::transfer::TransferProgress;
 
 /// Handle an **incoming** connection from a remote peer.
 ///
@@ -32,13 +34,13 @@ pub async fn handle_incoming(
 ) {
     info!("Incoming connection from {peer_addr}");
 
-    // Perform Noise responder handshake
+    // Perform Noise responder handshake (with timeout)
     let private_key = {
         let s = state.read().await;
         Some(s.keypair.private.clone())
     };
 
-    let mut session = match responder_handshake(&mut stream, private_key.as_deref()).await {
+    let mut session = match responder_handshake_timeout(&mut stream, private_key.as_deref()).await {
         Ok(s) => s,
         Err(e) => {
             error!("Noise handshake failed with {peer_addr}: {e}");
@@ -49,7 +51,7 @@ pub async fn handle_incoming(
     info!("Noise handshake complete with {peer_addr}");
 
     // Wait for Metadata frame
-    match read_frame(&mut stream).await {
+    match read_frame_timeout(&mut stream, FRAME_TIMEOUT).await {
         Ok(frame) if frame.frame_type == FrameType::Metadata => {
             // Decrypt the payload
             let plaintext = match session.decrypt(&frame.payload) {
@@ -73,20 +75,45 @@ pub async fn handle_incoming(
                 metadata.file_name, metadata.file_size, metadata.total_chunks
             );
 
+            // Determine output path using the daemon's configured directory
+            let output_dir = {
+                let s = state.read().await;
+                s.output_dir.clone()
+            };
+            let output_path = output_dir.join(&metadata.file_name);
+
+            // Register this temp file for cleanup (in case of incomplete transfer)
+            {
+                let mut s = state.write().await;
+                s.temp_files.push(output_path.clone());
+            }
+
             // Send Ready frame
             let ready_frame = Frame::new(FrameType::Ready, vec![]);
             let encrypted = session.encrypt(&ready_frame.encode()).unwrap_or_default();
-            if let Err(e) = write_frame(&mut stream, &Frame::new(FrameType::Ready, encrypted)).await {
+            if let Err(e) =
+                write_frame(&mut stream, &Frame::new(FrameType::Ready, encrypted)).await
+            {
                 error!("Failed to send Ready: {e}");
                 return;
             }
 
             // Receive chunks
-            let output_path = std::env::temp_dir().join(&metadata.file_name);
             receive_chunks(&mut stream, &mut session, &metadata, &output_path).await;
 
             // Verify checksum
             verify_checksum(&mut stream, &mut session, &metadata, &output_path).await;
+
+            // On completion, remove from temp file tracking and resume state
+            {
+                let mut s = state.write().await;
+                s.temp_files.retain(|p| p != &output_path);
+                if output_path.exists() {
+                    info!("File saved to {output_path:?}");
+                    // Clean up persisted resume state
+                    let _ = crate::transfer::resume::delete_state(&metadata.transfer_id).await;
+                }
+            }
         }
         Ok(frame) => {
             warn!(
@@ -100,17 +127,20 @@ pub async fn handle_incoming(
     }
 }
 
-/// Send a file to a remote peer.
+/// Send a file to a remote peer, with optional progress reporting.
+///
+/// If `progress_tx` is provided, progress updates are sent after each chunk ACK.
 pub async fn send_file(
     mut stream: TcpStream,
     peer_addr: std::net::SocketAddr,
     file_path: &Path,
     private_key: Option<&[u8]>,
+    progress_tx: Option<mpsc::UnboundedSender<TransferProgress>>,
 ) -> Result<()> {
     info!("Sending to {peer_addr}");
 
-    // Perform Noise initiator handshake
-    let mut session = initiator_handshake(&mut stream, private_key).await?;
+    // Perform Noise initiator handshake (with timeout)
+    let mut session = initiator_handshake_timeout(&mut stream, private_key).await?;
     info!("Noise handshake complete with {peer_addr}");
 
     // Read file metadata
@@ -138,6 +168,15 @@ pub async fn send_file(
     };
 
     let transfer_id = TransferId::new_v4();
+    let tid = transfer_id.to_string();
+
+    // Initialise transfer state for resume
+    use crate::transfer::resume::{save_state, delete_state, TransferState};
+    let mut tx_state = TransferState::new(
+        file_path.to_path_buf(),
+        file_name.clone(),
+        file_size,
+    );
 
     let metadata = FileMetadata {
         protocol_version: 1,
@@ -149,7 +188,7 @@ pub async fn send_file(
         sha256: hash,
         sender_name: hostname(),
         sender_os: std::env::consts::OS.to_string(),
-        transfer_id: transfer_id.to_string(),
+        transfer_id: tid.clone(),
     };
 
     // Send Metadata frame
@@ -159,8 +198,8 @@ pub async fn send_file(
     write_frame(&mut stream, &meta_frame).await?;
     debug!("Sent Metadata frame");
 
-    // Wait for Ready
-    let ready_frame = read_frame(&mut stream).await?;
+    // Wait for Ready (with timeout)
+    let ready_frame = read_frame_timeout(&mut stream, FRAME_TIMEOUT).await?;
     if ready_frame.frame_type == FrameType::Ready {
         let _ = session.decrypt(&ready_frame.payload)?;
         debug!("Received Ready");
@@ -170,6 +209,7 @@ pub async fn send_file(
 
     // Send chunks
     let chunk_size = CHUNK_SIZE as usize;
+    let mut bytes_sent: u64 = 0;
     for (index, chunk_data) in file_data.chunks(chunk_size).enumerate() {
         let chunk_payload = bincode::serialize(&ChunkAckPayload {
             index: index as u64,
@@ -180,12 +220,27 @@ pub async fn send_file(
         let chunk_frame = Frame::new(FrameType::Chunk, encrypted);
         write_frame(&mut stream, &chunk_frame).await?;
 
-        // Wait for ACK
-        let ack_frame = read_frame(&mut stream).await?;
+        // Wait for ACK (with timeout)
+        let ack_frame = read_frame_timeout(&mut stream, FRAME_TIMEOUT).await?;
         if ack_frame.frame_type == FrameType::ChunkAck {
             let ack_plain = session.decrypt(&ack_frame.payload)?;
             let ack: ChunkAckPayload = bincode::deserialize(&ack_plain)?;
             debug!("Chunk {} ACKed", ack.index);
+
+            // Track progress
+            bytes_sent += chunk_data.len() as u64;
+            if let Some(ref tx) = progress_tx {
+                let _ = tx.send(TransferProgress {
+                    bytes_transferred: bytes_sent,
+                    total_bytes: file_size,
+                });
+            }
+
+            // Persist state for resume
+            tx_state.ack_chunk(index as u64, chunk_data.len() as u64);
+            if let Err(e) = save_state(&tid, &tx_state).await {
+                warn!("Failed to save transfer state: {e}");
+            }
         } else {
             anyhow::bail!("Expected ChunkAck, got {:?}", ack_frame.frame_type);
         }
@@ -198,11 +253,13 @@ pub async fn send_file(
     write_frame(&mut stream, &cs_frame).await?;
     debug!("Sent FinalChecksum");
 
-    // Wait for VerifyOk
-    let verify_frame = read_frame(&mut stream).await?;
+    // Wait for VerifyOk (with timeout)
+    let verify_frame = read_frame_timeout(&mut stream, FRAME_TIMEOUT).await?;
     match verify_frame.frame_type {
         FrameType::VerifyOk => {
             info!("Transfer complete — verified by peer");
+            // Clean up persisted state
+            let _ = delete_state(&tid).await;
         }
         FrameType::VerifyFail => {
             let reason_plain = session.decrypt(&verify_frame.payload)?;
@@ -219,7 +276,7 @@ pub async fn send_file(
 
 // ─── Helper functions ──────────────────────────────────────────────────
 
-/// Receive chunks from the sender and write them to disk.
+/// Receive chunks from the sender, persist state for resume, and write to disk.
 async fn receive_chunks(
     stream: &mut TcpStream,
     session: &mut NoiseSession,
@@ -227,6 +284,14 @@ async fn receive_chunks(
     output_path: &Path,
 ) {
     use tokio::io::AsyncWriteExt;
+    use crate::transfer::resume::{save_state, TransferState};
+
+    let tid = &metadata.transfer_id;
+    let mut tx_state = TransferState::new(
+        output_path.to_path_buf(),
+        metadata.file_name.clone(),
+        metadata.file_size,
+    );
 
     let mut output_file = match tokio::fs::File::create(output_path).await {
         Ok(f) => f,
@@ -238,7 +303,7 @@ async fn receive_chunks(
 
     let total = metadata.total_chunks;
     for _ in 0..total {
-        match read_frame(stream).await {
+        match read_frame_timeout(stream, FRAME_TIMEOUT).await {
             Ok(frame) if frame.frame_type == FrameType::Chunk => {
                 let plaintext = match session.decrypt(&frame.payload) {
                     Ok(p) => p,
@@ -280,6 +345,12 @@ async fn receive_chunks(
                 {
                     error!("Failed to send ACK: {e}");
                     return;
+                }
+
+                // Persist receiver state for resume
+                tx_state.ack_chunk(chunk_payload.index, chunk_payload.data.len() as u64);
+                if let Err(e) = save_state(tid, &tx_state).await {
+                    warn!("Failed to save receive state: {e}");
                 }
 
                 debug!("Chunk {} received and ACKed", chunk_payload.index);

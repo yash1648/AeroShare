@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 
 mod cli;
+mod config;
 mod crypto;
 mod daemon;
 mod discovery;

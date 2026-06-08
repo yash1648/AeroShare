@@ -47,12 +47,7 @@ impl TransferState {
 
     /// Get the next chunk index to send (first missing one).
     pub fn next_chunk_index(&self, total_chunks: u64) -> Option<u64> {
-        for i in 0..total_chunks {
-            if !self.chunks_acked.contains(&i) {
-                return Some(i);
-            }
-        }
-        None
+        (0..total_chunks).find(|&i| !self.chunks_acked.contains(&i))
     }
 
     /// Progress as a percentage (0.0 - 100.0).
@@ -99,10 +94,53 @@ pub async fn load_state(transfer_id: &str) -> anyhow::Result<TransferState> {
     Ok(state)
 }
 
+/// A transfer found in the state directory (for listing).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumableTransfer {
+    pub transfer_id: String,
+    pub state: TransferState,
+    pub state_path: PathBuf,
+}
+
+/// List all saved transfer states (incomplete transfers).
+pub async fn list_states() -> Vec<ResumableTransfer> {
+    let dir = state_dir();
+    let mut entries = match tokio::fs::read_dir(&dir).await {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut results = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "state") {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let data = match tokio::fs::read(&path).await {
+            Ok(d) => d,
+            Err(_) => continue,
+        };
+        if let Ok(state) = bincode::deserialize::<TransferState>(&data) {
+            results.push(ResumableTransfer {
+                transfer_id: stem.to_string(),
+                state,
+                state_path: path,
+            });
+        }
+    }
+    results
+}
+
 /// Remove saved state for a completed/cancelled transfer.
 pub async fn delete_state(transfer_id: &str) -> anyhow::Result<()> {
     let path = state_dir().join(format!("{transfer_id}.state"));
     tokio::fs::remove_file(&path).await.ok();
     debug!("Deleted transfer state for {transfer_id}");
     Ok(())
+}
+
+/// Get the full path for a transfer's state file.
+pub fn state_path(transfer_id: &str) -> PathBuf {
+    state_dir().join(format!("{transfer_id}.state"))
 }

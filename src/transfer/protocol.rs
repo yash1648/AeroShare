@@ -11,10 +11,16 @@
 //! └───────────────────────────────────────────────────┘
 
 use std::io;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+/// Timeout for reading a single frame.
+pub const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+/// Timeout for the Noise handshake.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Magic bytes: `0xAE 0x53` ("AE" for AeroShare).
 const MAGIC_BYTES: [u8; 2] = [0xAE, 0x53];
@@ -183,6 +189,13 @@ pub async fn read_frame(stream: &mut TcpStream) -> io::Result<Frame> {
 pub async fn write_frame(stream: &mut TcpStream, frame: &Frame) -> io::Result<()> {
     let encoded = frame.encode();
     stream.write_all(&encoded).await
+}
+
+/// Read a frame with a timeout.
+pub async fn read_frame_timeout(stream: &mut TcpStream, timeout: Duration) -> io::Result<Frame> {
+    tokio::time::timeout(timeout, read_frame(stream))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Frame read timed out"))?
 }
 
 // ─── Payload types ──────────────────────────────────────────────────────
