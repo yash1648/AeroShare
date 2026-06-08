@@ -1,6 +1,6 @@
 # CLI Reference
 
-> Complete command reference for `aeroshare`. Legend: ✅ implemented, 🚧 stub (Phase 2).
+> Complete command reference for `aeroshare`. Legend: ✅ implemented, 🚧 not yet wired, 🟡 partial.
 
 ---
 
@@ -58,6 +58,9 @@ aeroshare discover --os linux
 
 # Custom timeout
 aeroshare discover --timeout 5
+
+# Watch for peers as they appear
+aeroshare discover --watch
 ```
 
 | Flag | Description | Default | Status |
@@ -65,20 +68,26 @@ aeroshare discover --timeout 5
 | `--json` | Output as JSON | `false` | ✅ |
 | `--os` | Filter by operating system | — | ✅ |
 | `--timeout` | Discovery timeout in seconds | `3` | ✅ |
-| `--watch` | Continuously watch for peers | `false` | 🚧 |
+| `--watch` | Continuously watch for peers | `false` | ✅ |
 
 ---
 
 ### ✅ `aeroshare send`
 
-Send a file to a peer.
+Send a file, directory, or multiple files to a peer.
 
 ```bash
-# Send to peer by name (resolves via mDNS)
+# Send single file by peer name
 aeroshare send ~/photo.jpg --to "yash-laptop"
 
-# Send to peer by IP (bypass discovery)
+# Send by IP (bypass discovery)
 aeroshare send ./project.zip --ip 192.168.1.42 --port 54231
+
+# Send a directory (auto-archived to tar)
+aeroshare send ./my-project/ --to "office-pc"
+
+# Send multiple files
+aeroshare send a.txt b.txt c.txt --to "server"
 ```
 
 | Flag | Description | Default | Status |
@@ -86,11 +95,11 @@ aeroshare send ./project.zip --ip 192.168.1.42 --port 54231
 | `--to` | Peer display name or hostname | — | ✅ |
 | `--ip` | Peer IP address (skip discovery) | — | ✅ |
 | `--port` | Peer port (with `--ip`) | — | ✅ |
-| `--compress` | Compress directories before send | `false` | 🚧 |
-| `--progress` | Show progress bar | `true` | 🚧 |
-| `--speed-limit` | Bandwidth limit (KB/s) | `0` | 🚧 |
+| `--progress` | Show progress bar | `true` | ✅ |
+| `--compress` | Gzip-compress directory archives | `false` | 🚧 |
+| `--speed-limit` | Bandwidth limit in KB/s (0 = unlimited) | `0` | 🚧 |
 
-> **Phase 1**: Sends a single file per invocation. Multiple files, compression, and progress bar coming in Phase 2.
+> Directories and multiple files are automatically bundled into a `tar` archive before transfer. The receiver extracts them on arrival.
 
 ---
 
@@ -99,7 +108,7 @@ aeroshare send ./project.zip --ip 192.168.1.42 --port 54231
 Wait for incoming transfers (runs daemon in receive mode).
 
 ```bash
-# Default (downloads to temp dir)
+# Default (downloads to configured directory)
 aeroshare receive
 
 # Specify download directory
@@ -108,64 +117,149 @@ aeroshare receive --output ~/Downloads/
 
 | Flag | Description | Default | Status |
 |---|---|---|---|
-| `--output` | Download directory | `~/Downloads/AeroShare/` | 🚧 |
+| `--output` | Download directory | `~/Downloads/AeroShare/` | ✅ |
 | `--from` | Only accept from specific peer | — | 🚧 |
 | `--auto-accept` | Accept without prompting | `false` | 🚧 |
-| `--max-size` | Max file size | `0` | 🚧 |
+| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | 🚧 |
 
-> **Phase 1**: Receive runs the daemon and accepts files to a temp directory. Output directory and filtering flags are parsed but not yet wired.
+> The daemon's output directory can be set via config (`aeroshare config set download-dir ~/Downloads`) or the `--output` flag. `~` is expanded automatically.
 
 ---
 
-### 🚧 `aeroshare status`
+### ✅ `aeroshare status`
 
-View daemon and transfer status. *Not yet implemented.*
+View daemon status, incomplete transfers, and peer info.
 
 ```bash
+# Basic status
 aeroshare status
-# Output: 🚧 status command — not yet implemented
+
+# Show incomplete transfers
+aeroshare status --transfers
+
+# Show peers via quick mDNS scan
+aeroshare status --peers
+
+# JSON output (for scripting)
+aeroshare status --json
+```
+
+```
+── Daemon ──────────────────────────────────
+  Status:   running
+  PID:      12345
+  Port:     54231
+  Hostname: my-laptop
+  Device:   a1b2c3d4..e5f6g7h8
+  Uptime:   360s
+
+── Incomplete Transfers ────────────────────
+  (none)
+
+── Peers (quick scan) ──────────────────────
+  office-pc at 192.168.1.100:54231 (linux 0.1.0)
 ```
 
 | Flag | Description | Status |
 |---|---|---|
-| `--transfers` | Show active transfers | 🚧 |
-| `--peers` | Show peer list | 🚧 |
-| `--json` | JSON output | 🚧 |
+| `--transfers` | Show incomplete transfers | ✅ |
+| `--peers` | Quick peer scan (3s) | ✅ |
+| `--json` | JSON output | ✅ |
 | `--watch` | Continuous monitoring | 🚧 |
 
 ---
 
-### 🚧 `aeroshare cancel`
+### ✅ `aeroshare cancel`
 
-Cancel an active transfer. *Not yet implemented.*
+Cancel an active or incomplete transfer.
 
 ```bash
-aeroshare cancel
-# Output: 🚧 cancel command — not yet implemented
+# Cancel by transfer ID
+aeroshare cancel --id "550e8400-e29b-41d4-a716-446655440000"
+
+# Cancel all transfers involving a peer
+aeroshare cancel --peer "office-pc"
+
+# Cancel everything
+aeroshare cancel --all
 ```
 
 | Flag | Description | Status |
 |---|---|---|
-| `--id` | Cancel by transfer ID | 🚧 |
-| `--peer` | Cancel all transfers to a peer | 🚧 |
-| `--all` | Cancel all transfers | 🚧 |
+| `--id` | Cancel by transfer ID | ✅ |
+| `--peer` | Cancel all transfers to a peer | ✅ |
+| `--all` | Cancel all transfers | ✅ |
+
+> Cancel writes a request file that the daemon picks up within 5 seconds. Resume state files are also cleaned up.
 
 ---
 
-### 🚧 `aeroshare config`
+### ✅ `aeroshare history`
 
-Manage configuration. *Not yet implemented.*
+View transfer history.
 
 ```bash
-aeroshare config
-# Output: 🚧 config command — not yet implemented
+# Show last 10 transfers
+aeroshare history
+
+# Show last 50
+aeroshare history --limit 50
+
+# Filter by direction
+aeroshare history --direction send
+aeroshare history --direction receive
+
+# JSON output (for scripting)
+aeroshare history --json
+```
+
+```
+── Transfer History (last 3) ─────────────
+  ↑  1712345678  photo.jpg                 1.23 MB  office-pc
+  ↓  1712345778  report.pdf                456.00 KB server
+  ↑  1712345878  my-project.tar             5.67 MB  office-pc
+```
+
+| Flag | Description | Default | Status |
+|---|---|---|---|
+| `--limit` | Max entries to show | `10` | ✅ |
+| `--direction` | Filter by `send` or `receive` | — | ✅ |
+| `--json` | JSON output | `false` | ✅ |
+
+> History is stored as append-only JSONL at `~/.local/share/aeroshare/history.jsonl`. Compatible with `jq` and other line-oriented tools.
+
+---
+
+### ✅ `aeroshare config`
+
+Manage configuration.
+
+```bash
+# View current config
+aeroshare config show
+
+# Set a value
+aeroshare config set download-dir ~/Downloads
+aeroshare config set port-range 50000-51000
+aeroshare config set max-transfers 8
+
+# Reset to defaults
+aeroshare config reset
 ```
 
 | Subcommand | Description | Status |
 |---|---|---|
-| `show` | View current config | 🚧 |
-| `set` | Set a config value | 🚧 |
-| `reset` | Reset to defaults | 🚧 |
+| `show` | View current config (TOML) | ✅ |
+| `set <key> <value>` | Set a config value | ✅ |
+| `reset` | Reset to defaults | ✅ |
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `port-range` | string | `49152-65535` | TCP port range for listener |
+| `max-transfers` | integer | `4` | Max concurrent transfers |
+| `download-dir` | string | `~/Downloads/AeroShare/` | Default download directory |
+
+> Config is stored at `~/.config/aeroshare/config.toml`. The `~` in download-dir is expanded automatically.
 
 ---
 
@@ -195,17 +289,18 @@ aeroshare send ./test-file.bin --to "$(hostname)"
 #         [2026-06-08T12:00:01Z INFO  aeroshare::transfer::handler] Transfer complete!
 ```
 
-### Real LAN transfer
+### Folder transfer across LAN
 
 ```bash
-# Machine A (receiver — daemon already running)
-aeroshare daemon
+# Machine A (receiver)
+aeroshare receive --output ~/Downloads
 
 # Machine B (sender)
-aeroshare send report.pdf --to "office-pc"
+aeroshare send ./project-folder/ --to "Machine-A"
+# Sender archives to project-folder.tar, receiver auto-extracts
 ```
 
-### Scripting with JSON output
+### scripting with JSON output
 
 ```bash
 # Get peer list as JSON
@@ -215,6 +310,9 @@ echo $PEERS | jq '.[].hostname'
 # Send file using first peer
 FIRST=$(echo $PEERS | jq -r '.[0].display_name')
 aeroshare send backup.sql --to "$FIRST"
+
+# Get transfer history as JSON
+aeroshare history --limit 5 --json | jq '.[].file_name'
 ```
 
 ---
@@ -225,8 +323,6 @@ aeroshare send backup.sql --to "$FIRST"
 |---|---|
 | `0` | Success |
 | `1` | General error / peer not found / transfer failed |
-
-> Expanded exit codes (disk full, checksum mismatch, etc.) planned for Phase 2.
 
 ---
 

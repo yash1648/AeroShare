@@ -308,9 +308,11 @@ impl Daemon {
                 // Accept an incoming connection
                 result = self.listener.accept() => {
                     match result {
-                        Ok((stream, addr)) => {
+                        Ok((stream, addr, permit)) => {
                             let state = state.clone();
                             tokio::spawn(async move {
+                                // Hold the semaphore permit for the handler's lifetime
+                                let _permit = permit;
                                 crate::transfer::handler::handle_incoming(stream, addr, state).await;
                             });
                         }

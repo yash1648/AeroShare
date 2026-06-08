@@ -32,23 +32,23 @@
 
 ---
 
-## Phase 2: Reliability & UX (In Progress)
+## Phase 2: Reliability & UX — ✅ Complete
 
 **Goal**: Transfers are reliable, resumable, and the CLI is polished.
 
-| Task | Status | Est. Time | Notes |
-|---|---|---|---|
-| Partial transfer resume | ⬜ | 6 hr | Wire state save/load from disk (structs defined) |
-| Progress bar (CLI) | ⬜ | 3 hr | Indicatif or custom for `send` command |
-| Peer discover --watch mode | ⬜ | 2 hr | Live peer table updates in terminal |
-| Transfer history log | ⬜ | 2 hr | SQLite or JSON log of past transfers |
-| Config file (~/.config/aeroshare/) | ⬜ | 3 hr | TOML config, `config show/set/reset` |
-| status / cancel commands | ⬜ | 3 hr | IPC to query running daemon state |
-| Graceful shutdown cleanup | ⬜ | 1 hr | Signal handling + temp file cleanup |
-| Error handling + timeouts | ⬜ | 3 hr | Retry logic, connection timeouts |
-| Folder transfer (recursive) | ⬜ | 3 hr | tar-on-the-fly or per-file send |
-| Output directory support | ⬜ | 1 hr | Respect `--output` in receive mode |
-| **Phase 2 milestone** | ⬜ | **~27 hr** | **Reliable transfers** 🛡️ |
+| Task | Status | Notes |
+|---|---|---|
+| Config file (`~/.config/aeroshare/`) | 🟢 | TOML config with `config show/set/reset` |
+| Error handling + timeouts | 🟢 | 60s frame timeout, 30s handshake timeout |
+| Graceful shutdown cleanup | 🟢 | Signal handling + temp file cleanup |
+| Progress bar (CLI) | 🟢 | Indicatif for `send` command |
+| Peer discover --watch mode | 🟢 | Live peer monitoring |
+| Output directory support | 🟢 | Respect `--output`, `~` expansion |
+| Transfer resume | 🟢 | State saved per-chunk ACK |
+| status / cancel commands | 🟢 | File-based daemon IPC |
+| Transfer history log | 🟢 | JSONL at `~/.local/share/aeroshare/history.jsonl` |
+| Folder transfer (recursive) | 🟢 | Auto-archive dirs as tar before sending |
+| **Phase 2 milestone** | 🟢 | **Reliable transfers** 🛡️ |
 
 ---
 
@@ -85,8 +85,8 @@
 
 ## Current Status
 
-> **Phase**: 🟢 Phase 1 complete — 🟡 Phase 2 (Reliability & UX) in progress
-> **Next task**: Transfer resume — save/load partial transfer state
+> **Phase**: 🟢 Phases 1 & 2 complete — 🟡 Phase 3 (Polish & Cross-Platform) in progress
+> **Next task**: TUI, notifications, systemd, packaging for v1.0 release
 
 ---
 
@@ -94,9 +94,9 @@
 
 | Version | Target | Features |
 |---|---|---|
-| `v0.1.0-alpha` | Phase 1 done | MVP — discover + encrypted transfer + verify |
-| `v0.2.0-beta` | Phase 2 done | Resume, progress bar, config, status/cancel |
-| `v1.0.0` | Phase 3 done | Cross-platform, TUI, packages |
+| `v0.1.0-alpha` | Phase 1 | MVP — discover + encrypted transfer + verify |
+| `v0.2.0-beta` | Phase 2 | Resume, progress bar, config, status/cancel, folder transfer |
+| `v1.0.0` | Phase 3 | TUI, notifications, systemd, cross-platform packages |
 | `v2.0.0` | Future | Multicast, sync, dashboard |
 
 ---

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, info};
 
 /// A managed TCP listener that accepts connections within a port range.
@@ -44,21 +44,20 @@ impl Listener {
         anyhow::bail!("No available port in range {port_range}")
     }
 
-    /// Accept a new connection, respecting the max connection limit.
-    pub async fn accept(&self) -> Result<(TcpStream, SocketAddr)> {
+    /// Accept a new connection, returning an owned permit that must be held
+    /// for the lifetime of the connection handler.
+    pub async fn accept(&self) -> Result<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
         let permit = self
             .connection_semaphore
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .context("Failed to acquire connection permit")?;
 
         let (stream, addr) = self.listener.accept().await?;
         debug!("Accepted connection from {addr}");
 
-        // Permit is held for the duration of the connection
-        // and dropped when the connection handler finishes
-        let _permit = permit;
-        Ok((stream, addr))
+        Ok((stream, addr, permit))
     }
 
     /// The port this listener is bound to.

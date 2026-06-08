@@ -15,8 +15,10 @@
 ## Current Status
 
 > **Phase 1 (Core Protocol) — Complete** ✅
+> **Phase 2 (Reliability & UX) — Complete** ✅
+> **Phase 3 (Polish & Cross-Platform) — In Progress** 🟡
 
-The foundation is built:
+### Phase 1 — Core Protocol
 - ✅ mDNS peer discovery — register and find peers on the LAN
 - ✅ TCP listener with dynamic port binding and concurrent connections
 - ✅ Noise Protocol XX handshake with persistent identity keys
@@ -25,7 +27,20 @@ The foundation is built:
 - ✅ SHA-256 checksum verification with corrupted-file deletion
 - ✅ CLI: `daemon`, `discover`, `send`, `receive`, `version`
 
-**Next**: Phase 2 — transfer resume, progress bar, config file, status monitoring.
+### Phase 2 — Reliability & UX
+- ✅ TOML config file (`~/.config/aeroshare/config.toml`) with `config show/set/reset`
+- ✅ Configurable output directory with `~` expansion
+- ✅ Graceful shutdown with temp file cleanup
+- ✅ Timeouts on frame reads (60s) and handshakes (30s)
+- ✅ Progress bar (`--progress`) with indicatif
+- ✅ `discover --watch` for live peer monitoring
+- ✅ Transfer resume — state saved per-chunk, resumable via resume state files
+- ✅ `status` command — daemon info, incomplete transfers, peer scan
+- ✅ `cancel` command — cancel by ID, peer, or all
+- ✅ Daemon IPC via file-based state (`daemon.json`, `cancel.json`)
+- ✅ Transfer history log (`~/.local/share/aeroshare/history.jsonl`)
+- ✅ Folder transfer — auto-archives directories as tar before sending
+- ✅ `history` command — view completed transfers with filtering
 
 ---
 
@@ -96,7 +111,7 @@ cargo build --release
 
 1. **Zero configuration** — No IPs, no ports, no setup. Install and use.
 2. **Privacy first** — All transfers are peer-to-peer. Nothing touches the internet.
-3. **Resilient** — Checksum every transfer. Chunked with ACK. (Resume: Phase 2)
+3. **Resilient** — Checksum every transfer. Chunked with ACK. Resume on interruption.
 4. **Cross-platform** — Linux, macOS, Windows. One binary.
 5. **Extensible** — Protocol designed for future multicast, clipboard share, folder sync.
 
