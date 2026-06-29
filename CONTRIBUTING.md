@@ -51,12 +51,19 @@ cargo clippy --all-features -- -D warnings   # Lint check
 ```
 src/
 ├── main.rs           # Entrypoint
-├── daemon/           # Daemon orchestrator, shared state
-├── discovery/        # mDNS peer discovery
-├── transfer/         # TCP transfer, protocol, chunking
+├── config.rs         # TOML config (load/save/defaults)
+├── notify.rs         # Desktop notifications (feature-gated)
+├── daemon/           # Daemon orchestrator, shared state (DaemonState)
+├── discovery/        # mDNS peer discovery, PeerTable
+├── transfer/         # TCP transfer, protocol, chunking, handler
 ├── crypto/           # Noise handshake, key management
-├── cli/              # CLI commands and dispatch
-└── tui/              # Terminal UI (feature-gated)
+├── cli/              # CLI commands and dispatch (incl. cmd_web)
+├── tui/              # Terminal UI (feature-gated)
+└── web/              # axum HTTP server, REST API, WebState
+
+static/
+└── index.html        # Browser UI — embedded at compile time via include_str!
+                      # NOTE: changes here require a recompile
 ```
 
 ---
