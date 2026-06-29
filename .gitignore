@@ -21,3 +21,8 @@ test-data/
 # Temp files
 *.tmp
 *.log
+
+# Replit / agent internals
+.agents/
+.cache/
+attached_assets/
