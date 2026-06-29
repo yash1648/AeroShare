@@ -403,9 +403,17 @@ impl Daemon {
     }
 }
 
-/// Get the machine hostname, falling back to "unknown".
+/// Get the machine hostname — cross-platform.
 fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("HOST"))
-        .unwrap_or_else(|_| "unknown".to_string())
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("HOST"))
+            .or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()))
+            .unwrap_or_else(|_| "unknown".to_string())
+    }
 }

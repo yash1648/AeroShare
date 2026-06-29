@@ -1,0 +1,700 @@
+# AeroShare — Production-Grade Upgrade Prompt
+
+You are an expert Rust systems engineer. Your task is to take the AeroShare codebase
+(`https://github.com/yash1648/AeroShare`) — a zero-config LAN file transfer tool written
+in Rust — from its current v1.0.0 state to a hardened, production-grade release.
+
+The existing codebase already has:
+- Noise Protocol XX (ChaCha20-Poly1305) E2E encryption
+- mDNS peer discovery (`_aeroshare._tcp.local.`)
+- Chunked TCP transfer (64 KB) with per-chunk ACK and SHA-256 verification
+- Resume state via `.state` files (bincode)
+- Transfer history (JSONL)
+- TUI (ratatui + crossterm, feature-gated)
+- Desktop notifications (notify-rust, feature-gated)
+- systemd integration (sd-notify, feature-gated)
+- Config (TOML), shell completions, man page
+
+Your job is to implement ALL of the following. Do not skip any section.
+
+---
+
+## 1. REPLACE FILE-BASED IPC WITH UNIX SOCKET IPC
+
+**Problem:** The current `cancel` command writes `cancel.json` to disk, and `status`
+reads `daemon.json`. This is racy, OS-dependent, and doesn't support real-time updates.
+
+**Replace with:**
+- Create `src/ipc/mod.rs` with a Unix domain socket at
+  `$XDG_RUNTIME_DIR/aeroshare/daemon.sock` (fallback: `/tmp/aeroshare-{uid}.sock`).
+- Define a typed request/response protocol (serde + bincode):
+
+```rust
+pub enum IpcRequest {
+    Status,
+    Cancel { transfer_id: Option<Uuid>, peer: Option<String>, all: bool },
+    ListPeers,
+    ListTransfers,
+    Ping,
+}
+
+pub enum IpcResponse {
+    StatusOk(DaemonInfo),
+    Peers(Vec<Peer>),
+    Transfers(Vec<TransferSummary>),
+    CancelAck(u32),    // number of transfers cancelled
+    Pong,
+    Error(String),
+}
+```
+
+- Daemon spawns a `tokio::net::UnixListener` task alongside the TCP accept loop.
+- CLI commands (`status`, `cancel`) connect via `UnixStream`, send request, read response.
+- Fall back to stderr message "Daemon not running" if socket not found.
+- Windows: use named pipes (`\\.\pipe\aeroshare-{username}`) via `tokio::net::windows::named_pipe`.
+
+---
+
+## 2. COMPLETE TEST SUITE
+
+Create `tests/` directory with integration tests and expand unit tests. Target ≥ 80% coverage.
+
+### Unit tests (add to existing modules):
+
+**`src/transfer/protocol.rs`** — add:
+```rust
+#[test] fn roundtrip_metadata_frame()
+#[test] fn roundtrip_chunk_frame()
+#[test] fn reject_oversized_payload()
+#[test] fn reject_wrong_magic()
+#[test] fn reject_unknown_frame_type()
+#[test] fn reject_version_mismatch()
+```
+
+**`src/transfer/resume.rs`** — add:
+```rust
+#[tokio::test] async fn save_and_load_state()
+#[tokio::test] async fn ack_chunk_updates_progress()
+#[tokio::test] async fn next_chunk_index_correct()
+#[tokio::test] async fn delete_state_removes_file()
+```
+
+**`src/crypto/keyring.rs`** — add:
+```rust
+#[test] fn load_generated_keypair_is_stable()   // generate, save, reload = same bytes
+#[test] fn fingerprint_deterministic()
+```
+
+**`src/crypto/noise.rs`** — add:
+```rust
+#[tokio::test] async fn loopback_handshake_succeeds()  // initiator + responder on loopback
+#[tokio::test] async fn encrypt_decrypt_roundtrip()
+```
+
+**`src/config.rs`** — add:
+```rust
+#[test] fn default_config_serializes()
+#[test] fn set_and_reload()
+#[test] fn expand_path_tilde()
+```
+
+**`src/transfer/chunk.rs`** — add:
+```rust
+#[tokio::test] async fn chunk_file_correct_count()
+#[tokio::test] async fn empty_file_zero_chunks()
+#[tokio::test] async fn chunk_file_data_integrity()  // reassemble = original
+```
+
+### Integration tests (`tests/`):
+
+**`tests/transfer_loopback.rs`** — full end-to-end on loopback:
+```rust
+// 1. Bind a daemon on loopback (port auto-pick)
+// 2. Send a temp file via send_file()
+// 3. Assert file received matches SHA-256
+// 4. Assert history.jsonl has one entry
+```
+
+**`tests/discovery_loopback.rs`**:
+```rust
+// 1. Start MdnsService on two test instances (different ports)
+// 2. Assert each discovers the other within 5s
+```
+
+**`tests/resume_loopback.rs`**:
+```rust
+// 1. Send a file, kill mid-transfer (drop stream after chunk 2)
+// 2. Assert .state file exists with correct chunks_acked
+// 3. Re-send from saved state, assert resume skips acked chunks
+// 4. Assert final file integrity
+```
+
+**`tests/ipc_loopback.rs`** (after IPC rewrite):
+```rust
+// 1. Start daemon with Unix socket
+// 2. Send IpcRequest::Ping, assert Pong
+// 3. Send IpcRequest::Status, assert DaemonInfo.status == "running"
+// 4. Initiate transfer, send IpcRequest::Cancel { all: true }, assert CancelAck(1)
+```
+
+Add to `Cargo.toml`:
+```toml
+[dev-dependencies]
+tempfile = "3"
+tokio-test = "0.4"
+assert_matches = "1.5"
+```
+
+---
+
+## 3. WINDOWS & MACOS SUPPORT
+
+### Windows:
+- Replace `std::env::var("HOSTNAME")` with a `hostname()` fn using:
+  ```rust
+  #[cfg(windows)]
+  fn hostname() -> String {
+      std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".to_string())
+  }
+  ```
+- Replace `~/` path expansion with `dirs::home_dir()` (add `dirs = "5"` dep).
+  Remove all manual `HOME` env var usage. Replace `config_file_path()`, `state_dir()`,
+  `history_path()`, `default_key_path()` in every module.
+- Named pipe IPC (see §1).
+- Background daemon: use `windows-service` crate or document `sc.exe` usage instead
+  of POSIX `fork()` pattern (current `cmd_daemon_background` is POSIX-only).
+  Wrap with `#[cfg(unix)]` / `#[cfg(windows)]` guards.
+- File permissions: on Windows skip `fs::set_permissions` for key file (POSIX-only).
+
+### macOS:
+- mDNS: test `mdns-sd` on macOS with `nwutil.framework` — document known issues.
+- Keychain: optionally store identity key in macOS Keychain via `security-framework` crate
+  (feature-gate: `keychain`). Fall back to file if feature disabled.
+- Notifications: `notify-rust` uses macOS Notification Center; test it.
+- `sd_notify_ready()` is already a no-op on macOS — confirm.
+
+### Cross-compile targets to support:
+```
+x86_64-unknown-linux-gnu
+x86_64-unknown-linux-musl      # static binary
+aarch64-unknown-linux-gnu      # Raspberry Pi / ARM servers
+x86_64-apple-darwin
+aarch64-apple-darwin           # Apple Silicon
+x86_64-pc-windows-gnu
+```
+
+Add `rust-toolchain.toml` targets section and `cross.toml` for `cross` tool.
+
+---
+
+## 4. CI/CD PIPELINE (GitHub Actions)
+
+Create `.github/workflows/ci.yml`:
+
+```yaml
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        rust: [stable, beta]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: '${{ matrix.rust }}' }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-features
+      - run: cargo clippy --all-features -- -D warnings
+      - run: cargo fmt --check
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo llvm-cov --all-features --lcov --output-path lcov.info
+      - uses: codecov/codecov-action@v4
+        with: { files: lcov.info }
+
+  cross-compile:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: '${{ matrix.target }}' }
+      - uses: taiki-e/install-action@cross
+      - run: cross build --release --target ${{ matrix.target }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, cross-compile]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --features full
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/aeroshare
+          generate_release_notes: true
+```
+
+Create `.github/workflows/audit.yml` (weekly dependency audit):
+```yaml
+name: Security Audit
+on:
+  schedule: [{ cron: '0 6 * * 1' }]
+  push: { paths: ['Cargo.lock'] }
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v1
+        with: { token: '${{ secrets.GITHUB_TOKEN }}' }
+```
+
+---
+
+## 5. SECURITY HARDENING
+
+### Key file permissions (Unix):
+After writing `identity.key`, set permissions to `0o600`:
+```rust
+#[cfg(unix)]
+{
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+}
+```
+
+### Peer Trust on First Use (TOFU):
+Create `src/crypto/trusted_peers.rs`:
+```rust
+// Stores peer fingerprint → display_name in ~/.config/aeroshare/trusted_peers.toml
+// On first connection from new peer: prompt user (or log warning if auto-accept)
+// On subsequent connections: verify fingerprint matches stored value
+// Mismatch: refuse connection + warn "Peer fingerprint changed — possible MITM"
+
+pub struct TrustStore { peers: HashMap<String, TrustedPeer> }
+
+pub struct TrustedPeer {
+    pub fingerprint: String,
+    pub display_name: String,
+    pub first_seen: u64,
+    pub last_seen: u64,
+}
+
+impl TrustStore {
+    pub fn load() -> Self;
+    pub fn save(&self) -> anyhow::Result<()>;
+    pub fn check(&self, fingerprint: &str) -> TrustDecision;
+    pub fn trust(&mut self, fingerprint: &str, name: &str);
+}
+
+pub enum TrustDecision { Trusted, NewPeer, FingerprintChanged { expected: String } }
+```
+
+### Rate limiting:
+In `tcp.rs` Listener, track connection count per source IP in last 10s.
+Reject if >10 connection attempts from same IP in 10s window (basic DoS protection).
+
+### Input validation:
+- In `receive_chunks`: validate `chunk_payload.index` is within `[0, total_chunks)`.
+  Reject out-of-range index with an error frame instead of panicking.
+- In `FileMetadata` deserialization: validate `file_name` has no `..` or absolute path
+  components (path traversal). Use `sanitize_filename` crate or manual check:
+  ```rust
+  fn validate_filename(name: &str) -> anyhow::Result<()> {
+      let p = std::path::Path::new(name);
+      if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir)) {
+          anyhow::bail!("Path traversal attempt in filename: {name}");
+      }
+      Ok(())
+  }
+  ```
+- In `protocol.rs`: enforce `MAX_PAYLOAD_SIZE` already present but add assertion in
+  `write_frame` to reject payloads exceeding limit before writing.
+
+---
+
+## 6. PERFORMANCE IMPROVEMENTS
+
+### Zero-copy chunk transfer:
+Replace `tokio::fs::read()` (reads entire file into memory) in `send_file()` with
+streaming reads using `tokio::io::BufReader` + per-chunk reads:
+
+```rust
+use tokio::io::{AsyncReadExt, BufReader};
+
+let file = tokio::fs::File::open(file_path).await?;
+let mut reader = BufReader::with_capacity(CHUNK_SIZE as usize * 2, file);
+let mut index = 0u64;
+let mut buf = vec![0u8; CHUNK_SIZE as usize];
+
+loop {
+    let n = reader.read(&mut buf).await?;
+    if n == 0 { break; }
+    // encrypt and send buf[..n]
+    // wait for ACK
+    index += 1;
+}
+```
+
+This removes the `O(file_size)` memory spike — critical for large files (>1 GB).
+
+### SHA-256 streaming:
+Compute hash incrementally during send/receive instead of re-reading file after transfer:
+```rust
+use sha2::{Digest, Sha256};
+let mut hasher = Sha256::new();
+// in the chunk loop:
+hasher.update(&buf[..n]);
+// after loop:
+let hash = hex::encode(hasher.finalize());
+```
+
+### TCP socket options:
+After `TcpStream::connect()` and in `handle_incoming()`:
+```rust
+stream.set_nodelay(true)?;  // disable Nagle — crucial for ACK latency
+// On Linux, also set SO_SNDBUF / SO_RCVBUF to 256KB for large transfers
+#[cfg(target_os = "linux")]
+{
+    use std::os::unix::io::AsRawFd;
+    let fd = stream.as_raw_fd();
+    let buf_size: libc::c_int = 262144;
+    unsafe {
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_SNDBUF,
+            &buf_size as *const _ as *const libc::c_void,
+            std::mem::size_of_val(&buf_size) as libc::socklen_t);
+    }
+}
+```
+
+### Parallel chunk ACK pipeline (optional, Phase 2 perf):
+Implement a sliding window of `W=4` in-flight chunks instead of strict
+send→ACK→send. Add `--window-size` flag. This is a protocol change — version
+the protocol: keep `PROTOCOL_VERSION = 0x01` for sequential, add `0x02` for windowed.
+
+---
+
+## 7. OBSERVABILITY
+
+### Structured logging:
+Replace `tracing_subscriber::fmt()` default with JSON output when
+`AEROSHARE_LOG_FORMAT=json`:
+```rust
+let format = std::env::var("AEROSHARE_LOG_FORMAT").unwrap_or_default();
+if format == "json" {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(filter)
+        .init();
+} else {
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(true)
+        .init();
+}
+```
+Add `tracing-subscriber` features `json` to `Cargo.toml`.
+
+### Log file:
+Add `--log-file <path>` flag to daemon. When set, also write logs to file
+via `tracing_appender` (add `tracing-appender = "0.2"` dep) with daily rotation.
+
+### Metrics (optional, feature-gated `metrics`):
+Add `metrics = "0.23"` + `metrics-exporter-prometheus = "0.15"` (feature-gated).
+Expose `/metrics` HTTP endpoint on a separate port (`--metrics-port`, default 9090).
+Track:
+- `aeroshare_transfers_total{direction,status}` (counter)
+- `aeroshare_bytes_transferred_total{direction}` (counter)
+- `aeroshare_transfer_duration_seconds` (histogram)
+- `aeroshare_peers_discovered_total` (counter)
+- `aeroshare_active_transfers` (gauge)
+
+---
+
+## 8. ERROR HANDLING AUDIT
+
+Replace all remaining `unwrap()` and `expect()` in non-test code:
+
+Search with: `grep -rn "\.unwrap()\|\.expect(" src/ | grep -v test`
+
+Common patterns to fix:
+```rust
+// BAD:
+.unwrap_or_default()  // OK only if default is safe
+bincode::serialize(&payload)?;  // OK, uses ?
+
+// BAD (found in handler.rs):
+let encrypted_ack = session.encrypt(&ack_payload).unwrap();  // REPLACE with ?
+
+// BAD (found in daemon/mod.rs):
+self.daemon.browse(SERVICE_TYPE).expect("Failed to subscribe to mDNS")  // REPLACE with Result
+```
+
+Add `#[must_use]` to all functions returning `Result` or `Option` in public APIs.
+
+Add error context everywhere with `.with_context(|| format!(...))` — bare `?` makes
+debugging hard when errors propagate across module boundaries.
+
+---
+
+## 9. CONFIGURATION EXPANSION
+
+Expand `Config` struct to cover all runtime-tunable values currently hardcoded:
+
+```rust
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    // existing
+    pub port_range: String,
+    pub max_transfers: u32,
+    pub download_dir: String,
+
+    // NEW
+    pub log_level: String,               // default: "info"
+    pub log_file: Option<String>,        // default: None
+    pub log_format: String,              // "text" | "json", default: "text"
+
+    pub chunk_size: u64,                 // default: 65536 (64KB)
+    pub handshake_timeout_secs: u64,     // default: 30
+    pub frame_timeout_secs: u64,         // default: 60
+    pub peer_expiry_secs: u64,           // default: 30
+    pub cancel_poll_interval_secs: u64,  // default: 5
+
+    pub auto_accept: bool,               // default: false
+    pub max_size: u64,                   // default: 0 (unlimited)
+    pub allowed_fingerprints: Vec<String>, // default: [] (allow all)
+
+    #[cfg(feature = "metrics")]
+    pub metrics_port: Option<u16>,       // default: None (disabled)
+}
+```
+
+Add `config set` validation for all new keys.
+Load config values as defaults before applying CLI flag overrides.
+
+---
+
+## 10. PACKAGING & DISTRIBUTION
+
+### Docker:
+Create `Dockerfile`:
+```dockerfile
+FROM rust:1.82-slim AS builder
+WORKDIR /build
+COPY . .
+RUN cargo build --release --features full
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y libdbus-1-3 && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /build/target/release/aeroshare /usr/local/bin/
+ENTRYPOINT ["aeroshare", "daemon"]
+```
+
+Create `Dockerfile.musl` for truly static binary:
+```dockerfile
+FROM rust:1.82-alpine AS builder
+RUN apk add musl-dev
+WORKDIR /build
+COPY . .
+RUN cargo build --release --target x86_64-unknown-linux-musl
+FROM scratch
+COPY --from=builder /build/target/x86_64-unknown-linux-musl/release/aeroshare /aeroshare
+ENTRYPOINT ["/aeroshare", "daemon"]
+```
+
+### `install.sh`:
+Create `install.sh` — detect OS/arch, download correct binary from GitHub Releases,
+install to `/usr/local/bin`, install systemd unit if on Linux + systemd present.
+
+### Debian/Ubuntu package:
+Create `.github/workflows/package.yml` that builds `.deb` via `cargo-deb`:
+```toml
+# Cargo.toml additions:
+[package.metadata.deb]
+section = "net"
+priority = "optional"
+assets = [
+  ["target/release/aeroshare", "usr/bin/", "755"],
+  ["contrib/aeroshare.service", "lib/systemd/system/", "644"],
+]
+maintainer-scripts = "contrib/debian/"
+systemd-units = { enable = true }
+```
+
+### Homebrew (update existing `contrib/aeroshare.rb`):
+Add SHA-256 checksums for each platform binary. Add `depends_on` for macOS-specific deps.
+
+---
+
+## 11. DOCUMENTATION
+
+### `CHANGELOG.md`:
+Create following Keep a Changelog format. Add entry for all changes made in this upgrade.
+
+### `SECURITY.md`:
+Create security policy:
+- Scope: what's in scope (encryption, auth, file handling)
+- Reporting: `security@<domain>` or GitHub private vulnerability reporting
+- Response SLA: acknowledge in 48h, patch in 14 days
+- Disclosure: coordinated 90-day window
+
+### Inline doc audit:
+Every public function must have a `///` doc comment explaining:
+- What it does
+- Arguments (non-obvious ones)
+- Errors it returns
+- Any panics (there should be none in production paths)
+
+Run `cargo doc --no-deps --document-private-items` — fix all warnings.
+
+### Architecture diagram update:
+Update `docs/Architecture.md` to reflect:
+- Unix socket IPC layer
+- Trust store
+- Metrics endpoint (if feature enabled)
+- New config keys
+
+---
+
+## 12. CODE QUALITY
+
+### Clippy configuration:
+Create `.clippy.toml`:
+```toml
+msrv = "1.75"
+```
+
+Add to `Cargo.toml`:
+```toml
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "warn"
+# Specific allows for intentional patterns:
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"  # relax until doc audit done
+```
+
+### `deny.toml` (cargo-deny):
+Create `deny.toml` to block known-bad license types and vulnerable crates:
+```toml
+[licenses]
+allow = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "BSD-2-Clause", "MPL-2.0"]
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+vulnerability = "deny"
+unmaintained = "warn"
+
+[bans]
+multiple-versions = "warn"
+```
+
+Add `cargo deny check` step to CI.
+
+### Remove `#![allow(dead_code)]`:
+This blanket allow is in `main.rs`. Remove it and fix every dead_code warning properly
+(remove truly dead code, or add `#[allow(dead_code)]` with a comment explaining WHY
+it's kept if it's a planned API).
+
+### Fix `rustc_version()` stub:
+Current implementation returns `"unknown"`. Fix with build script:
+
+Create `build.rs`:
+```rust
+fn main() {
+    // Embed rustc version at compile time
+    println!("cargo:rustc-env=RUSTC_VERSION={}", rustc_version::version().unwrap());
+}
+```
+Add `rustc-version = "0.4"` to `[build-dependencies]`.
+
+Then in `cmd_version()`:
+```rust
+fn rustc_version() -> &'static str {
+    env!("RUSTC_VERSION")
+}
+```
+
+---
+
+## 13. MISSING FEATURES (Protocol-Level)
+
+### Resume on receiver side:
+Current resume only saves state — it doesn't actually skip already-received chunks
+on reconnect. Implement:
+1. On new incoming connection with same `transfer_id` (in Metadata frame):
+   check `resume::load_state()`.
+2. If state found, send `ResumeRequest { transfer_id, chunks_received: [...] }`.
+3. Sender skips acked chunks in its loop.
+4. The `ResumeRequest`/`ResumeResponse` frame types already exist in `protocol.rs`
+   but are never used — wire them up.
+
+### Cancel frame (protocol-level):
+`FrameType::Cancel = 0x08` exists but is never sent. Implement:
+- When daemon receives `IpcRequest::Cancel { transfer_id }`, it signals the
+  transfer task to send a `Cancel` frame to the peer then drop the connection.
+- Receiver side: when `Cancel` frame received mid-transfer, delete partial file
+  and clean up state.
+
+### Graceful port conflict handling:
+If all ports in range are busy, currently returns generic error. Instead: retry with
+exponential backoff (up to 3 attempts, 500ms apart), then return descriptive error
+listing port range.
+
+---
+
+## IMPLEMENTATION ORDER
+
+Work in this order to minimize merge conflicts and allow incremental testing:
+
+1. **§5 Security hardening** — path traversal + key permissions (highest risk fixes)
+2. **§6 Perf: zero-copy + streaming SHA-256** — removes memory spike, safe refactor
+3. **§8 Error handling audit** — replace unwraps throughout
+4. **§2 Unit tests** — write tests before further changes (safety net)
+5. **§1 IPC rewrite** — biggest structural change; branch it
+6. **§3 Windows/macOS** — cross-platform compat
+7. **§9 Config expansion** — backward-compatible addition
+8. **§13 Resume + Cancel wiring** — protocol completeness
+9. **§7 Observability** — additive, no breakage
+10. **§4 CI/CD** — gates everything else
+11. **§10 Packaging** — last, depends on stable binary
+12. **§11 Docs** — parallel with any of the above
+13. **§12 Code quality** — clean up after features land
+
+---
+
+## ACCEPTANCE CRITERIA
+
+Before calling this production-grade, verify:
+
+- [ ] `cargo test --all-features` passes on Linux, macOS, Windows
+- [ ] `cargo clippy --all-features -- -D warnings` clean
+- [ ] `cargo fmt --check` passes
+- [ ] `cargo deny check` passes
+- [ ] `cargo doc --no-deps` has zero warnings
+- [ ] `cargo audit` has zero critical/high advisories
+- [ ] Transfer of a 1 GB file completes without OOM (streaming confirmed)
+- [ ] Resume works: kill mid-transfer, restart, file completes correctly
+- [ ] Cancel works: cancel command stops transfer and deletes partial file
+- [ ] Path traversal filename rejected with clear error
+- [ ] Fingerprint mismatch (TOFU) warns and refuses connection
+- [ ] IPC `status` responds in <100ms even with 0 active transfers
+- [ ] CI pipeline green on all three OS matrix entries
+- [ ] Static musl binary runs on Alpine Linux (no libc)
+- [ ] `aeroshare --version` shows correct rustc version (not "unknown")

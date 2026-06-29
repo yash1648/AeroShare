@@ -1,0 +1,1 @@
+- [AeroShare Web UI](aeroshare-web.md) — `aeroshare web` command starts HTTP server on port 5000 + AeroShare daemon; HTML embedded via `include_str!` so rebuild required for HTML changes.

@@ -23,6 +23,7 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         commands::Command::Completions(args) => cmd_completions(args).await,
         commands::Command::Man(args) => cmd_man(args).await,
         commands::Command::Tui(args) => cmd_tui(args).await,
+        commands::Command::Web(args) => cmd_web(args).await,
     }
 }
 
@@ -814,6 +815,40 @@ async fn cmd_tui(args: commands::TuiArgs) -> anyhow::Result<()> {
 #[cfg(not(feature = "tui"))]
 async fn cmd_tui(_args: commands::TuiArgs) -> anyhow::Result<()> {
     anyhow::bail!("TUI not available. Build with `--features tui` or use `cargo build --features full`")
+}
+
+/// `aeroshare web` — start the web UI server.
+///
+/// Runs the AeroShare daemon (for incoming transfers) alongside an HTTP server
+/// serving a browser UI accessible from any device on the LAN.
+async fn cmd_web(args: commands::WebArgs) -> anyhow::Result<()> {
+    let daemon = Daemon::start(
+        &args.port_range,
+        args.max_transfers,
+        args.output_dir.clone(),
+        args.auto_accept,
+        None,
+        0,
+    )
+    .await?;
+
+    let daemon_state = daemon.state.clone();
+    let output_dir = {
+        let s = daemon_state.read().await;
+        s.output_dir.clone()
+    };
+    let web_port = args.web_port;
+
+    // Ensure the output directory exists so the web UI can list files
+    tokio::fs::create_dir_all(&output_dir).await.ok();
+
+    // Run web server and daemon concurrently — either stopping the other
+    tokio::select! {
+        result = daemon.run() => result?,
+        result = crate::web::start_web_server(web_port, daemon_state, output_dir) => result?,
+    }
+
+    Ok(())
 }
 
 /// Format bytes into a human-readable size string.

@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AeroShare — LAN File Transfer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%25' stop-color='%234f8ef7'/><stop offset='100%25' stop-color='%23a855f7'/></linearGradient></defs><path d='M3 14 L25 4 L19 14 L25 24 Z' fill='url(%23g)'/></svg>">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#080b16;--surface:#0e1120;--card:#121627;--border:#1c2340;
+  --text:#e2e8f0;--muted:#64748b;--muted2:#94a3b8;
+  --primary:#4f8ef7;--primary-dim:rgba(79,142,247,.15);
+  --accent:#a855f7;--accent-dim:rgba(168,85,247,.12);
+  --success:#22c55e;--success-dim:rgba(34,197,94,.12);
+  --danger:#ef4444;--warning:#f59e0b;
+  --radius:10px;--radius-sm:7px;
+}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:14px;line-height:1.5}
+
+/* ── Header ── */
+.hdr{background:var(--surface);border-bottom:1px solid var(--border);height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;position:sticky;top:0;z-index:99;backdrop-filter:blur(12px)}
+.logo{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;letter-spacing:-.3px;background:linear-gradient(135deg,var(--primary),var(--accent));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.logo svg{width:26px;height:26px;flex-shrink:0}
+.hdr-right{display:flex;align-items:center;gap:10px}
+.chip{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:5px 12px;font-size:12px;color:var(--muted2)}
+.chip strong{color:var(--text)}
+.dot-live{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 6px var(--success);flex-shrink:0}
+
+/* ── Layout ── */
+.wrap{max-width:1140px;margin:0 auto;padding:22px 20px;display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:720px){.wrap{grid-template-columns:1fr;padding:14px}}
+.full{grid-column:1/-1}
+
+/* ── Cards ── */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.card-hd{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card-title{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card-body{padding:18px}
+
+/* ── Buttons ── */
+.btn{border:none;border-radius:var(--radius-sm);padding:8px 14px;font-size:13px;font-weight:500;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;gap:5px;text-decoration:none;white-space:nowrap;line-height:1}
+.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{background:#3b7de8;transform:translateY(-1px)}
+.btn-primary:disabled{background:#1e2d4a;color:var(--muted);cursor:not-allowed;transform:none}
+.btn-ghost{background:transparent;color:var(--muted);border:1px solid var(--border)}.btn-ghost:hover{background:var(--surface);color:var(--text)}
+.btn-success{background:var(--success);color:#fff}.btn-success:hover{background:#16a34a}
+.btn-full{width:100%;justify-content:center}
+.btn-sm{padding:5px 10px;font-size:12px}
+
+/* ── Count badge ── */
+.cnt{background:var(--primary);color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700;min-width:20px;text-align:center}
+.cnt-gray{background:var(--border);color:var(--muted2)}
+
+/* ── Peers ── */
+.peer-list{display:flex;flex-direction:column;gap:7px;min-height:72px}
+.peer-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;transition:.15s}
+.peer-card:hover{border-color:var(--primary)}
+.peer-card.sel{border-color:var(--primary);background:var(--primary-dim)}
+.peer-icon{width:34px;height:34px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.peer-name{font-weight:600;font-size:13px}
+.peer-addr{font-size:11px;color:var(--muted)}
+.peer-right{display:flex;align-items:center;gap:8px}
+.os-tag{font-size:10px;color:var(--accent);background:var(--accent-dim);padding:2px 7px;border-radius:4px;font-weight:500}
+
+/* ── Drop zone ── */
+.drop{border:2px dashed var(--border);border-radius:var(--radius);padding:34px 20px;text-align:center;cursor:pointer;transition:.2s;color:var(--muted);background:var(--surface)}
+.drop:hover,.drop.over{border-color:var(--primary);background:var(--primary-dim);color:var(--text)}
+.drop.has-file{border-color:var(--success);background:var(--success-dim);color:var(--text)}
+.drop-icon{font-size:32px;margin-bottom:6px}
+.drop-hint{font-size:11px;margin-top:3px;color:var(--muted)}
+
+/* ── Form ── */
+.fg{margin-bottom:13px}
+.lbl{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.04em}
+select{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:8px 10px;font-size:13px;width:100%;outline:none;transition:.15s;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:30px}
+select:focus{border-color:var(--primary)}
+select option{background:var(--surface)}
+
+/* ── File list ── */
+.file-list{display:flex;flex-direction:column;gap:6px}
+.file-row{display:flex;align-items:center;justify-content:space-between;padding:9px 13px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);gap:10px}
+.file-info{display:flex;align-items:center;gap:9px;flex:1;min-width:0}
+.file-ico{font-size:18px;flex-shrink:0}
+.file-name{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.file-meta{font-size:11px;color:var(--muted)}
+
+/* ── History table ── */
+.hist-wrap{overflow-x:auto}
+.hist{width:100%;border-collapse:collapse}
+.hist th{text-align:left;padding:8px 14px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--border)}
+.hist td{padding:10px 14px;font-size:13px;border-bottom:1px solid rgba(28,35,64,.5)}
+.hist tr:last-child td{border-bottom:none}
+.hist tr:hover td{background:rgba(79,142,247,.04)}
+.dir{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.dir-s{background:var(--primary-dim);color:var(--primary)}
+.dir-r{background:var(--success-dim);color:var(--success)}
+.status-ok{color:var(--success);font-size:11px}
+.status-err{color:var(--danger);font-size:11px}
+
+/* ── Empty state ── */
+.empty{text-align:center;padding:32px 20px;color:var(--muted)}
+.empty-ico{font-size:32px;margin-bottom:8px}
+.empty p{font-size:13px}
+.empty small{font-size:11px;margin-top:4px;display:block;color:var(--border) !important;color:var(--muted)}
+
+/* ── Spinner ── */
+.spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.3);border-radius:50%;border-top-color:#fff;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pulse{animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* ── Progress overlay ── */
+.overlay{display:none;position:fixed;inset:0;background:rgba(5,7,16,.8);z-index:200;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+.overlay.on{display:flex}
+.pbox{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:36px 44px;text-align:center;min-width:300px;max-width:420px}
+.pbox h2{font-size:17px;margin-bottom:6px}
+.pbox p{color:var(--muted);font-size:13px;margin-bottom:22px}
+.pbar-track{background:var(--surface);border-radius:6px;height:7px;overflow:hidden;margin-bottom:14px}
+.pbar-fill{height:100%;background:linear-gradient(90deg,var(--primary),var(--accent));border-radius:6px;width:100%;transition:width .3s}
+.pbar-fill.pulse{animation:pulse 1.4s ease-in-out infinite}
+.pnote{font-size:11px;color:var(--muted)}
+
+/* ── Toasts ── */
+.toasts{position:fixed;bottom:20px;right:20px;z-index:300;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.toast{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:11px 15px;font-size:13px;display:flex;align-items:center;gap:9px;box-shadow:0 8px 30px rgba(0,0,0,.5);animation:slide-in .25s ease;max-width:310px;pointer-events:auto}
+.toast.ok{border-left:3px solid var(--success)}
+.toast.err{border-left:3px solid var(--danger)}
+.toast.info{border-left:3px solid var(--primary)}
+@keyframes slide-in{from{transform:translateX(110%);opacity:0}to{transform:translateX(0);opacity:1}}
+
+/* ── Misc ── */
+.sep{height:1px;background:var(--border);margin:4px 0}
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="hdr">
+  <div class="logo">
+    <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M3 14 L25 4 L19 14 L25 24 Z" fill="url(#lg1)" stroke="none"/>
+      <path d="M19 14 H11" stroke="rgba(255,255,255,.25)" stroke-width="1.5" stroke-linecap="round"/>
+      <defs>
+        <linearGradient id="lg1" x1="3" y1="4" x2="25" y2="24" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#4f8ef7"/>
+          <stop offset="100%" stop-color="#a855f7"/>
+        </linearGradient>
+      </defs>
+    </svg>
+    AeroShare
+  </div>
+  <div class="hdr-right">
+    <div class="chip">
+      <span class="dot-live"></span>
+      <strong id="h-host">—</strong>
+      &nbsp;·&nbsp;
+      <span id="h-ip">—</span>
+    </div>
+    <div class="chip">v<strong id="h-ver">—</strong></div>
+  </div>
+</header>
+
+<!-- Main grid -->
+<div class="wrap">
+
+  <!-- Peers -->
+  <div class="card">
+    <div class="card-hd">
+      <div class="card-title">📡 Peers on LAN <span class="cnt cnt-gray" id="cnt-peers">0</span></div>
+      <button class="btn btn-ghost btn-sm" onclick="loadPeers()">↻ Scan</button>
+    </div>
+    <div class="card-body">
+      <div class="peer-list" id="peer-list">
+        <div class="empty"><div class="empty-ico pulse">📡</div><p>Scanning for peers…</p></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Send File -->
+  <div class="card">
+    <div class="card-hd">
+      <div class="card-title">✈ Send File</div>
+    </div>
+    <div class="card-body">
+      <div class="fg">
+        <div class="drop" id="drop"
+             onclick="document.getElementById('fi').click()"
+             ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
+          <div class="drop-icon">📂</div>
+          <div id="drop-txt">Drop a file here or click to browse</div>
+          <div class="drop-hint">Any file type · Encrypted end-to-end</div>
+        </div>
+        <input type="file" id="fi" style="display:none" onchange="onFilePick(event)">
+      </div>
+
+      <div class="fg">
+        <label class="lbl">Send to peer</label>
+        <select id="peer-sel" onchange="updateSendBtn()">
+          <option value="">— Select a peer —</option>
+        </select>
+      </div>
+
+      <div class="fg" id="manual-peer-group" style="display:none">
+        <div class="sep" style="margin-bottom:10px"></div>
+        <label class="lbl">Or enter IP &amp; port manually</label>
+        <div style="display:flex;gap:8px">
+          <input id="manual-ip" type="text" placeholder="192.168.1.x" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:7px 10px;font-size:13px;flex:1;outline:none;transition:.15s" onfocus="this.style.borderColor='var(--primary)'" onblur="this.style.borderColor='var(--border)'" oninput="updateSendBtn()">
+          <input id="manual-port" type="number" placeholder="49152" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);padding:7px 10px;font-size:13px;width:90px;outline:none;transition:.15s" onfocus="this.style.borderColor='var(--primary)'" onblur="this.style.borderColor='var(--border)'" oninput="updateSendBtn()">
+        </div>
+      </div>
+
+      <button class="btn btn-ghost btn-sm" onclick="toggleManual()" style="margin-bottom:12px;font-size:11px" id="manual-toggle">⌨ Enter IP manually</button>
+      <br>
+      <button class="btn btn-primary btn-full" id="send-btn" onclick="doSend()" disabled>✈ Send File</button>
+    </div>
+  </div>
+
+  <!-- Received Files -->
+  <div class="card full">
+    <div class="card-hd">
+      <div class="card-title">📥 Received Files <span class="cnt cnt-gray" id="cnt-files">0</span></div>
+      <button class="btn btn-ghost btn-sm" onclick="loadFiles()">↻ Refresh</button>
+    </div>
+    <div class="card-body">
+      <div class="file-list" id="file-list">
+        <div class="empty"><div class="empty-ico">📭</div><p>No files received yet</p><small>Files sent to this machine will appear here</small></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Transfer History -->
+  <div class="card full">
+    <div class="card-hd">
+      <div class="card-title">📋 Transfer History</div>
+      <button class="btn btn-ghost btn-sm" onclick="loadHistory()">↻ Refresh</button>
+    </div>
+    <div id="history-wrap">
+      <div class="empty" style="padding:28px"><div class="empty-ico">📜</div><p>No transfers yet</p></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Sending overlay -->
+<div class="overlay" id="overlay">
+  <div class="pbox">
+    <h2>✈ Sending File</h2>
+    <p id="p-label">Connecting to peer…</p>
+    <div class="pbar-track"><div class="pbar-fill pulse" id="pbar"></div></div>
+    <div class="pnote">🔒 Encrypted with Noise Protocol (ChaCha20-Poly1305)</div>
+  </div>
+</div>
+
+<!-- Toasts -->
+<div class="toasts" id="toasts"></div>
+
+<script>
+'use strict';
+
+// ── State ─────────────────────────────────────────────────────────────────
+let selFile = null;
+let peers   = [];
+let manualMode = false;
+
+// ── Helpers ──────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function fmtSize(b) {
+  if (!b) return '0 B';
+  const u = ['B','KB','MB','GB','TB'];
+  const i = Math.floor(Math.log(b) / Math.log(1024));
+  return (b / Math.pow(1024,i)).toFixed(i ? 1 : 0) + ' ' + u[i];
+}
+
+function fmtDate(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString(undefined, {month:'short',day:'numeric'}) + ' ' +
+         d.toLocaleTimeString(undefined, {hour:'2-digit',minute:'2-digit'});
+}
+
+function fileIcon(name) {
+  const e = (name.split('.').pop() || '').toLowerCase();
+  return {
+    pdf:'📄', zip:'📦', tar:'📦', gz:'📦', rar:'📦', '7z':'📦',
+    png:'🖼️', jpg:'🖼️', jpeg:'🖼️', gif:'🖼️', webp:'🖼️', svg:'🖼️', bmp:'🖼️',
+    mp4:'🎬', mov:'🎬', avi:'🎬', mkv:'🎬', webm:'🎬',
+    mp3:'🎵', wav:'🎵', flac:'🎵', ogg:'🎵', aac:'🎵',
+    txt:'📝', md:'📝', log:'📝', csv:'📝', json:'📝', xml:'📝', yaml:'📝',
+    rs:'🦀', py:'🐍', js:'📜', ts:'📜', go:'🔵', java:'☕', cpp:'⚙️', c:'⚙️',
+    html:'🌐', css:'🎨', sh:'⚡', bat:'⚡',
+    doc:'📋', docx:'📋', xls:'📊', xlsx:'📊', ppt:'📊', pptx:'📊',
+    exe:'💿', dmg:'💿', deb:'💿', rpm:'💿', apk:'📱',
+  }[e] || '📄';
+}
+
+function osIcon(os) {
+  const o = (os || '').toLowerCase();
+  if (o.includes('windows')) return '🪟';
+  if (o.includes('darwin') || o.includes('mac')) return '🍎';
+  if (o.includes('linux') || o.includes('android')) return '🐧';
+  if (o.includes('ios')) return '📱';
+  return '💻';
+}
+
+async function apiFetch(url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({error: r.statusText}));
+      throw new Error(j.error || r.statusText);
+    }
+    return await r.json();
+  } catch(e) { throw e; }
+}
+
+function toast(msg, type='info') {
+  const c = $('toasts');
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.textContent = msg;
+  c.appendChild(t);
+  setTimeout(() => {
+    t.style.transition = 'all .3s';
+    t.style.opacity = '0';
+    t.style.transform = 'translateX(110%)';
+    setTimeout(() => t.remove(), 300);
+  }, 4500);
+}
+
+// ── Load machine info ─────────────────────────────────────────────────────
+async function loadInfo() {
+  try {
+    const d = await apiFetch('/api/info');
+    $('h-host').textContent = d.hostname;
+    $('h-ip').textContent   = d.ip;
+    $('h-ver').textContent  = d.version;
+  } catch(_) {}
+}
+
+// ── Load peers ────────────────────────────────────────────────────────────
+async function loadPeers() {
+  try {
+    peers = await apiFetch('/api/peers') || [];
+  } catch(e) {
+    peers = [];
+  }
+
+  const list = $('peer-list');
+  const sel  = $('peer-sel');
+  $('cnt-peers').textContent = peers.length;
+  $('cnt-peers').className   = peers.length ? 'cnt' : 'cnt cnt-gray';
+
+  if (!peers.length) {
+    list.innerHTML = `<div class="empty"><div class="empty-ico">📡</div><p>No peers found on the LAN</p><small>Start AeroShare on another device — it will appear here automatically</small></div>`;
+    sel.innerHTML  = '<option value="">— No peers found —</option>';
+    return;
+  }
+
+  list.innerHTML = peers.map(p => `
+    <div class="peer-card" onclick="selectPeer('${p.ip}','${p.port}','${esc(p.display_name)}')" data-addr="${p.ip}:${p.port}">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="peer-icon">${osIcon(p.os)}</div>
+        <div>
+          <div class="peer-name">${esc(p.display_name)}</div>
+          <div class="peer-addr">${p.ip}:${p.port}</div>
+        </div>
+      </div>
+      <div class="peer-right">
+        <span class="os-tag">${p.os}</span>
+        <span class="dot-live"></span>
+      </div>
+    </div>
+  `).join('');
+
+  sel.innerHTML = '<option value="">— Select a peer —</option>' +
+    peers.map(p => `<option value="${p.ip}:${p.port}">${esc(p.display_name)} (${p.ip})</option>`).join('');
+}
+
+function selectPeer(ip, port, name) {
+  $('peer-sel').value = `${ip}:${port}`;
+  document.querySelectorAll('.peer-card').forEach(c => {
+    c.classList.toggle('sel', c.dataset.addr === `${ip}:${port}`);
+  });
+  updateSendBtn();
+}
+
+// ── Load files ────────────────────────────────────────────────────────────
+async function loadFiles() {
+  let files = [];
+  try { files = await apiFetch('/api/files') || []; } catch(_) {}
+
+  const list = $('file-list');
+  $('cnt-files').textContent = files.length;
+  $('cnt-files').className   = files.length ? 'cnt' : 'cnt cnt-gray';
+
+  if (!files.length) {
+    list.innerHTML = `<div class="empty"><div class="empty-ico">📭</div><p>No files received yet</p><small>Files will appear here as they are received</small></div>`;
+    return;
+  }
+
+  list.innerHTML = files.map(f => `
+    <div class="file-row">
+      <div class="file-info">
+        <span class="file-ico">${fileIcon(f.name)}</span>
+        <div style="min-width:0">
+          <div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="file-meta">${fmtSize(f.size)} · ${fmtDate(f.modified)}</div>
+        </div>
+      </div>
+      <a href="/api/files/${encodeURIComponent(f.name)}" download="${esc(f.name)}" class="btn btn-ghost btn-sm">⬇ Download</a>
+    </div>
+  `).join('');
+}
+
+// ── Load history ──────────────────────────────────────────────────────────
+async function loadHistory() {
+  let hist = [];
+  try { hist = await apiFetch('/api/history') || []; } catch(_) {}
+
+  const wrap = $('history-wrap');
+  if (!hist.length) {
+    wrap.innerHTML = `<div class="empty" style="padding:26px"><div class="empty-ico">📜</div><p>No transfers yet</p></div>`;
+    return;
+  }
+
+  wrap.innerHTML = `<div class="hist-wrap"><table class="hist">
+    <thead><tr>
+      <th>Direction</th><th>File</th><th>Size</th><th>Peer</th><th>Time</th><th>Status</th>
+    </tr></thead>
+    <tbody>
+    ${hist.map(h => `
+      <tr>
+        <td><span class="dir ${h.direction==='Send'?'dir-s':'dir-r'}">${h.direction==='Send'?'↑ Sent':'↓ Received'}</span></td>
+        <td style="font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(h.file_name)}">${fileIcon(h.file_name)} ${esc(h.file_name)}</td>
+        <td style="color:var(--muted)">${fmtSize(h.file_size)}</td>
+        <td style="color:var(--muted);font-size:12px">${esc(h.peer_name)}</td>
+        <td style="color:var(--muted);font-size:12px">${fmtDate(h.timestamp)}</td>
+        <td class="${h.status==='completed'?'status-ok':'status-err'}">${h.status}</td>
+      </tr>
+    `).join('')}
+    </tbody>
+  </table></div>`;
+}
+
+// ── Drag and drop ─────────────────────────────────────────────────────────
+function onDragOver(e) { e.preventDefault(); $('drop').classList.add('over'); }
+function onDragLeave() { $('drop').classList.remove('over'); }
+function onDrop(e) {
+  e.preventDefault(); onDragLeave();
+  const f = e.dataTransfer.files[0];
+  if (f) setFile(f);
+}
+function onFilePick(e) { if (e.target.files[0]) setFile(e.target.files[0]); }
+
+function setFile(f) {
+  selFile = f;
+  const z = $('drop');
+  z.classList.add('has-file');
+  z.classList.remove('over');
+  $('drop-txt').innerHTML = `<strong>${esc(f.name)}</strong><br><span style="font-size:12px;color:var(--muted2)">${fmtSize(f.size)}</span>`;
+  updateSendBtn();
+}
+
+// ── Send ──────────────────────────────────────────────────────────────────
+function toggleManual() {
+  manualMode = !manualMode;
+  $('manual-peer-group').style.display = manualMode ? '' : 'none';
+  $('manual-toggle').textContent = manualMode ? '✕ Hide manual entry' : '⌨ Enter IP manually';
+  updateSendBtn();
+}
+
+function updateSendBtn() {
+  const hasPeer = manualMode
+    ? ($('manual-ip').value.trim() && $('manual-port').value.trim())
+    : $('peer-sel').value;
+  $('send-btn').disabled = !(selFile && hasPeer);
+}
+
+async function doSend() {
+  if (!selFile) return;
+
+  let ip, port;
+  if (manualMode) {
+    ip   = $('manual-ip').value.trim();
+    port = $('manual-port').value.trim();
+  } else {
+    const v = $('peer-sel').value;
+    if (!v) return;
+    [ip, port] = v.split(':');
+  }
+
+  // Show overlay
+  $('p-label').textContent = `Sending "${selFile.name}" to ${ip}…`;
+  $('overlay').classList.add('on');
+
+  try {
+    const fd = new FormData();
+    fd.append('file', selFile, selFile.name);
+    fd.append('peer_ip', ip);
+    fd.append('peer_port', port);
+
+    const r = await fetch('/api/send', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+
+    $('overlay').classList.remove('on');
+
+    if (r.ok) {
+      toast(`✓ Sent "${selFile.name}" successfully!`, 'ok');
+      resetFile();
+      loadHistory();
+    } else {
+      toast(`✗ ${j.error || 'Send failed'}`, 'err');
+    }
+  } catch(e) {
+    $('overlay').classList.remove('on');
+    toast(`✗ Connection error: ${e.message}`, 'err');
+  }
+}
+
+function resetFile() {
+  selFile = null;
+  const z = $('drop');
+  z.classList.remove('has-file','over');
+  $('drop-txt').textContent = 'Drop a file here or click to browse';
+  $('fi').value = '';
+  $('send-btn').disabled = true;
+}
+
+// ── Escape HTML ───────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────
+async function init() {
+  await loadInfo();
+  await loadPeers();
+  loadFiles();
+  loadHistory();
+}
+
+// Auto-refresh
+setInterval(loadPeers,   6000);
+setInterval(loadFiles,   9000);
+setInterval(loadHistory, 12000);
+
+init();
+</script>
+</body>
+</html>

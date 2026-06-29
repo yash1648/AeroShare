@@ -15,6 +15,7 @@ mod crypto;
 mod daemon;
 mod discovery;
 mod transfer;
+mod web;
 
 #[cfg(feature = "tui")]
 mod tui;

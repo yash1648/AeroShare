@@ -22,14 +22,19 @@ args = "Start application"
 name = "Start application"
 author = "agent"
 
+[workflows.workflow.metadata]
+outputType = "webview"
+
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cargo run -- --help"
-
-[workflows.workflow.metadata]
-outputType = "console"
+args = "cargo run -- web --auto-accept"
+waitForPort = 5000
 
 [deployment]
 deploymentTarget = "vm"
-run = ["./target/release/aeroshare", "--help"]
+run = ["./target/release/aeroshare", "web", "--auto-accept"]
 build = ["cargo", "build", "--release"]
+
+[[ports]]
+localPort = 5000
+externalPort = 80

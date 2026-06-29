@@ -69,6 +69,9 @@ pub enum Command {
 
     /// Launch the terminal UI (TUI)
     Tui(TuiArgs),
+
+    /// Start the web UI server (accessible from any device on the LAN)
+    Web(WebArgs),
 }
 
 // ─── Daemon ─────────────────────────────────────────────────────────────
@@ -315,4 +318,29 @@ pub struct ManArgs {
     /// Output file path (prints to stdout if omitted)
     #[arg(short, long)]
     pub output: Option<String>,
+}
+
+// ─── Web UI ──────────────────────────────────────────────────────────────
+
+#[derive(clap::Args, Debug)]
+pub struct WebArgs {
+    /// Port for the web UI server
+    #[arg(long = "web-port", default_value_t = 5000)]
+    pub web_port: u16,
+
+    /// TCP port range for incoming transfers
+    #[arg(long = "port-range", default_value = "49152-65535")]
+    pub port_range: String,
+
+    /// Max concurrent incoming transfers
+    #[arg(long = "max-transfers", default_value_t = 4)]
+    pub max_transfers: u32,
+
+    /// Directory for received files
+    #[arg(long = "output")]
+    pub output_dir: Option<String>,
+
+    /// Auto-accept incoming transfers without prompting
+    #[arg(long = "auto-accept", default_value_t = true)]
+    pub auto_accept: bool,
 }
