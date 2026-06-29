@@ -18,6 +18,68 @@
 
 ## Commands
 
+### ✅ `aeroshare web`
+
+Start the web UI server and daemon together. Opens a browser-accessible interface on port 5000 — any phone, tablet, or PC on the LAN can send and receive files through their browser without installing AeroShare.
+
+```bash
+# Default (port 5000, auto-accept off)
+aeroshare web
+
+# Custom port
+aeroshare web --port 8080
+
+# Auto-accept all incoming transfers
+aeroshare web --auto-accept
+
+# Custom download directory
+aeroshare web --output ~/Incoming/
+```
+
+```
+Browser: http://<your-lan-ip>:5000
+```
+
+The web UI provides:
+- **Peers panel** — live list of AeroShare peers found on the LAN (auto-refreshes every 6 s)
+- **Send panel** — drag-and-drop or click-to-browse file upload; select peer from dropdown or enter IP manually
+- **Received files** — list of all files received, with download links
+- **Transfer history** — full log of all past sends and receives
+
+#### Web API (JSON REST)
+
+The web server also exposes a REST API for scripting:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/info` | Machine hostname, LAN IP, version, output dir |
+| `GET` | `/api/peers` | Live list of peers from mDNS discovery |
+| `GET` | `/api/history` | Last 50 transfer history entries |
+| `GET` | `/api/files` | List of files in the download directory |
+| `GET` | `/api/files/:name` | Download a received file |
+| `POST` | `/api/send` | Send a file (multipart form: `file`, `peer_ip`, `peer_port`) |
+
+```bash
+# Example: get peer list
+curl http://localhost:5000/api/peers
+
+# Example: get machine info
+curl http://localhost:5000/api/info
+# {"hostname":"my-laptop","ip":"192.168.1.42","version":"1.0.0","output_dir":"/home/user/Downloads/AeroShare"}
+```
+
+| Flag | Description | Default | Status |
+|---|---|---|---|
+| `--port` | HTTP server port | `5000` | ✅ |
+| `--output` | Download directory | `~/Downloads/AeroShare/` | ✅ |
+| `--auto-accept` | Accept without prompting | `false` | ✅ |
+| `--from` | Only accept from specific peer fingerprint | — | ✅ |
+| `--max-size` | Max file size in bytes (0 = unlimited) | `0` | ✅ |
+| `--port-range` | TCP port range for transfers | `49152-65535` | ✅ |
+| `--max-transfers` | Max concurrent transfers | `4` | ✅ |
+
+---
+
 ### ✅ `aeroshare daemon`
 
 Start the background daemon (listener + discovery). Runs in the foreground until Ctrl+C.
@@ -272,7 +334,7 @@ Show version information.
 
 ```bash
 aeroshare version
-# Output: AeroShare 0.1.0 (rustc 1.96.0, linux x86_64)
+# Output: AeroShare 1.0.0 (rustc unknown, linux)
 ```
 
 ---
@@ -352,7 +414,17 @@ aeroshare man --output /usr/local/share/man/man1/aeroshare.1
 
 ## Examples
 
-### Quick file transfer (localhost)
+### Browser-based transfer (any device on the LAN)
+
+```bash
+# Machine A: start web server
+aeroshare web --auto-accept
+
+# Any other device: open http://<Machine-A-IP>:5000 in a browser
+# — drag and drop a file, select the peer, click Send
+```
+
+### Quick file transfer (two CLI machines)
 
 ```bash
 # Terminal 1: receiver
@@ -361,8 +433,6 @@ aeroshare daemon
 
 # Terminal 2: sender
 aeroshare send ./test-file.bin --to "$(hostname)"
-# Output: [2026-06-08T12:00:00Z INFO  aeroshare::cli] Connecting to 127.0.0.1:54231...
-#         [2026-06-08T12:00:01Z INFO  aeroshare::transfer::handler] Transfer complete!
 ```
 
 ### Folder transfer across LAN
@@ -376,7 +446,7 @@ aeroshare send ./project-folder/ --to "Machine-A"
 # Sender archives to project-folder.tar, receiver auto-extracts
 ```
 
-### scripting with JSON output
+### Scripting with JSON output
 
 ```bash
 # Get peer list as JSON
@@ -389,6 +459,25 @@ aeroshare send backup.sql --to "$FIRST"
 
 # Get transfer history as JSON
 aeroshare history --limit 5 --json | jq '.[].file_name'
+```
+
+### Query the web API from shell
+
+```bash
+# Who is on the network?
+curl -s http://localhost:5000/api/peers | jq '.[].hostname'
+
+# Machine info
+curl -s http://localhost:5000/api/info
+
+# List received files
+curl -s http://localhost:5000/api/files
+
+# Send a file via API
+curl -X POST http://localhost:5000/api/send \
+  -F "file=@report.pdf" \
+  -F "peer_ip=192.168.1.42" \
+  -F "peer_port=54231"
 ```
 
 ---
@@ -412,6 +501,8 @@ cargo build --features full
 cargo build --features "tui notify"
 cargo build --features "tui systemd"
 ```
+
+> The web UI (`aeroshare web`) is always included — it uses `axum` which is compiled into the default binary without a feature flag.
 
 ---
 

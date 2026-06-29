@@ -23,6 +23,8 @@ AeroShare uses **pure Rust cryptography** (via `snowstorm` → `snow` → RustCr
 | `libdbus` (Linux) | Desktop notifications (`--features notify`) — uses notify-rust via D-Bus |
 | `systemd-dev` | Systemd service integration (`--features systemd`) |
 
+> The web UI (`axum`, `tower-http`) is always compiled — no feature flag needed.
+
 ---
 
 ## Quick Build
@@ -49,6 +51,7 @@ The `rust-toolchain.toml` file pins the stable channel automatically — no need
 | Notifications | `notify` | Off | Desktop notifications on transfer complete |
 | Systemd | `systemd` | Off | `sd_notify` integration for service |
 | All extras | `full` | Off | Enables all optional features |
+| Web UI | *(always on)* | On | HTTP server + browser UI (axum, tower-http) |
 
 ```bash
 # Build with TUI support
@@ -65,7 +68,10 @@ cargo build --release --features full
 ### Running during development
 
 ```bash
-# Start daemon in one terminal
+# Start web UI + daemon (browser accessible)
+cargo run -- web
+
+# Or: start daemon only in one terminal
 cargo run -- daemon
 
 # In another terminal, discover
@@ -73,6 +79,22 @@ cargo run -- discover
 
 # Send a test file (to self on localhost)
 cargo run -- send ./test-data/sample.bin --to "$(hostname)"
+```
+
+### Testing the web UI during development
+
+```bash
+# Start the web server
+cargo run -- web --auto-accept
+
+# The UI is at http://localhost:5000
+# API endpoints:
+curl http://localhost:5000/api/info
+curl http://localhost:5000/api/peers
+curl http://localhost:5000/api/files
+
+# NOTE: The HTML is embedded at compile time (include_str!).
+# Any change to static/index.html requires a rebuild to take effect.
 ```
 
 ### Create test fixtures
@@ -94,14 +116,15 @@ echo "Hello from AeroShare!" > test-data/hello.txt
 
 ```bash
 # On Machine A (192.168.1.42):
-cargo run -- daemon
+cargo run -- web --auto-accept
+# Browser on any device: http://192.168.1.42:5000
 
 # On Machine B (192.168.1.15):
 cargo run -- discover                    # Should see Machine A
 cargo run -- send ./test-file.txt --to "machine-a"
 ```
 
-### Integration tests (localhost)
+### Integration tests (localhost CLI)
 
 ```bash
 # Terminal 1 — daemon (receiver)
@@ -143,7 +166,7 @@ strip target/release/aeroshare
 # Check binary size
 ls -lh target/release/aeroshare
 
-# Expected size: ~5-8 MB (stripped, no features)
+# Expected size: ~8-12 MB stripped (web UI adds axum + tower-http)
 ```
 
 ---
@@ -159,16 +182,20 @@ aeroshare/
 │   ├── aeroshare.service     # systemd unit file
 │   ├── aeroshare.rb          # Homebrew formula
 │   └── PKGBUILD              # AUR package
+├── static/
+│   └── index.html            # Web UI (embedded in binary at compile time)
 ├── src/
 │   ├── main.rs               # Entrypoint
+│   ├── config.rs             # TOML config
+│   ├── notify.rs             # Desktop notifications (feature-gated)
 │   ├── daemon/               # Daemon orchestrator
 │   ├── discovery/            # mDNS peer discovery
 │   ├── transfer/             # TCP transfer + protocol
 │   ├── crypto/               # Noise encryption + key management
 │   ├── cli/                  # CLI commands + dispatch
-│   ├── notify.rs             # Desktop notifications (feature-gated)
-│   └── tui/                  # Terminal UI (feature-gated)
-├── test-data/                # Test fixtures (create yourself)
+│   ├── tui/                  # Terminal UI (feature-gated)
+│   └── web/                  # axum web server + REST API
+├── test-data/                # Test fixtures (create yourself, gitignored)
 ├── docs/                     # Documentation
 └── README.md                 # ← Start here
 ```

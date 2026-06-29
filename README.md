@@ -16,16 +16,46 @@ git clone https://github.com/yash1648/aeroshare.git
 cd aeroshare
 cargo build --release
 
-# 2. Machine A — start the daemon
+# 2. Machine A — start the web UI (browser-based, any device)
+./target/release/aeroshare web
+# Open http://<machine-a-ip>:5000 from any phone, tablet, or PC on the LAN
+
+# — OR — use the CLI directly
+# Machine A: start the daemon
 ./target/release/aeroshare daemon
 
-# 3. Machine B — discover and send
+# Machine B: discover and send
 ./target/release/aeroshare discover                      # find peers
 ./target/release/aeroshare send ~/photo.jpg --to "pc-a"  # send file
 # File lands at ~/Downloads/AeroShare/photo.jpg on Machine A
 ```
 
 > **Tip**: Test locally first — `aeroshare send ./file --to "$(hostname)"` discovers itself via mDNS.
+
+---
+
+## Web UI — Access From Any Device
+
+```bash
+# Start the web server + daemon on one machine
+aeroshare web
+
+# Open from any device on the LAN:
+# http://<that-machine-ip>:5000
+```
+
+The web UI lets phones, tablets, or any browser-based device on the LAN send and receive files without installing AeroShare. Features:
+
+- 📡 **Auto-discovers** all AeroShare peers on the LAN (updates every 6 s)
+- ✈️ **Drag-and-drop** file upload with peer selector or manual IP entry
+- 📥 **Download** received files directly from the browser
+- 📋 **Transfer history** and live status
+
+| Flag | Description | Default |
+|---|---|---|
+| `--port` | HTTP server port | `5000` |
+| `--output` | Download directory | `~/Downloads/AeroShare/` |
+| `--auto-accept` | Accept all incoming transfers | `false` |
 
 ---
 
@@ -201,16 +231,16 @@ cargo build --release --features "tui systemd"
 ## How It Works
 
 ```
-┌─────────────────────┐         ┌─────────────────────┐
-│   Machine A         │         │   Machine B         │
-│                     │         │                     │
-│  ┌───────────────┐  │  mDNS   │  ┌───────────────┐  │
-│  │  AeroShare    │◄─┼─────────┼─►│  AeroShare    │  │
-│  │  Daemon       │  │  TCP    │  │  Daemon       │  │
-│  └───────┬───────┘  │         │  └───────┬───────┘  │
-│          │           │         │          │           │
-│  ┌───────┴───────┐  │         │  ┌───────┴───────┐  │
-│  │  CLI          │  │         │  │  CLI          │  │
+┌─────────────────────┐         ┌─────────────────────┐   ┌──────────────┐
+│   Machine A         │         │   Machine B         │   │  Any Device  │
+│                     │         │                     │   │  (browser)   │
+│  ┌───────────────┐  │  mDNS   │  ┌───────────────┐  │   └──────┬───────┘
+│  │  AeroShare    │◄─┼─────────┼─►│  AeroShare    │  │          │ HTTP
+│  │  Daemon       │  │  TCP    │  │  Daemon       │  │          │ :5000
+│  └───────┬───────┘  │         │  └───────┬───────┘  │   ┌──────┴───────┐
+│          │           │         │          │           │   │  Web UI      │
+│  ┌───────┴───────┐  │         │  ┌───────┴───────┐  │   │  (axum)      │
+│  │  CLI / TUI    │  │         │  │  CLI / TUI    │  │   └──────────────┘
 │  └───────────────┘  │         │  └───────────────┘  │
 └─────────────────────┘         └─────────────────────┘
 ```
@@ -220,6 +250,7 @@ cargo build --release --features "tui systemd"
 3. **Handshake** — Noise Protocol XX establishes an encrypted channel
 4. **Transfer** — File is split into 64 KB encrypted chunks with per-chunk ACKs
 5. **Verify** — SHA-256 checksum is sent and validated by the receiver
+6. **Web** — Optional HTTP server on port 5000 lets any browser-based device participate
 
 ---
 
@@ -227,11 +258,11 @@ cargo build --release --features "tui systemd"
 
 | vs tool | AeroShare wins on |
 |---|---|
-| **AirDrop** | Cross-platform (Linux, macOS, Windows) |
+| **AirDrop** | Cross-platform (Linux, macOS, Windows) + browser access |
 | **Magic Wormhole** | No internet needed, true LAN speed |
 | **LocalSend** | CLI-native, scriptable, lighter |
 | **`nc` / `scp`** | Zero-config discovery, encryption built-in |
-| **Snapdrop** | No browser, no size limit, persistent daemon |
+| **Snapdrop** | No size limit, persistent daemon, CLI + web |
 | **rsync** | Auto-discovery, one-shot send |
 
 ---
@@ -268,7 +299,7 @@ cargo build --release
 |---|---|---|
 | **Phase 1** — Core Protocol | ✅ Complete | mDNS, Noise, chunked transfer, SHA-256 |
 | **Phase 2** — Reliability & UX | ✅ Complete | Resume, progress, config, history, folders |
-| **Phase 3** — Polish | ✅ Complete | TUI, notifications, systemd, packaging |
+| **Phase 3** — Polish | ✅ Complete | TUI, notifications, systemd, web UI, packaging |
 | **v1.0.0** | 🚀 **Released** | All core features, ready for daily use |
 
 ---

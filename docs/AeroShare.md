@@ -6,9 +6,9 @@
 
 ## Overview
 
-**Problem**: Moving files between machines in the same room still involves USB drives, cloud uploads, or fiddling with IP addresses. AeroShare fixes that.
+**Problem**: Moving files between machines in the same room still involves USB drives, cloud uploads, or fiddling with IP addresses. Phones and tablets can't use CLI tools at all.
 
-**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes a clean CLI interface (and optional TUI).
+**Solution**: A cross-platform Rust daemon that discovers peers via mDNS on the local network, transfers files over encrypted TCP streams, and exposes three interfaces: a clean CLI, an interactive TUI, and a browser-based web UI that any device on the LAN can use.
 
 ---
 
@@ -51,6 +51,8 @@
 - ✅ Shell completions (bash, zsh, fish, powershell, elvish)
 - ✅ Man page generation
 - ✅ Homebrew formula + AUR PKGBUILD
+- ✅ **Web UI** — `aeroshare web` starts an HTTP server on port 5000 with a dark-themed browser UI; any phone, tablet, or PC on the LAN can send and receive files without installing AeroShare
+- ✅ Cross-platform hostname detection (Windows `COMPUTERNAME`, macOS/Linux `/etc/hostname`)
 
 ---
 
@@ -62,8 +64,9 @@
 | WhatsApp compresses quality | Full quality transfer |
 | USB sneakernet for 10 machines | Send to all at once |
 | No AirDrop equivalent on Linux | Works on everything |
+| Phone can't use CLI tools | Open browser → done |
 
-**Target users**: Students in hostels, office coworkers, IT admins, privacy-conscious users, anyone moving files between personal devices.
+**Target users**: Students in hostels, office coworkers, IT admins, privacy-conscious users, anyone moving files between personal devices — including phones and tablets.
 
 ---
 
@@ -71,7 +74,7 @@
 
 | Note | What's In It |
 |---|---|
-| [[CLI-Reference]] | Commands, flags, examples |
+| [[CLI-Reference]] | Commands, flags, examples (including `web`) |
 | [[Architecture]] | System design, layers, data flow |
 | [[Protocol]] | Wire format, chunking, checksums, resume |
 | [[Discovery]] | mDNS/DNS-SD peer discovery spec |
@@ -91,6 +94,7 @@
 | Encryption | Noise Protocol (`snowstorm`) | Lightweight, modern E2E |
 | CLI | `clap` | Ergonomics, auto-completions |
 | TUI (optional) | `ratatui` | Interactive terminal UI |
+| Web server | `axum` + `tower-http` | Browser-based UI for any device |
 | Notifications (optional) | `notify-rust` | Cross-platform desktop alerts |
 | Systemd (optional) | `sd-notify` | Linux service integration |
 
@@ -102,7 +106,8 @@
 2. **Privacy first** — All transfers are peer-to-peer. Nothing touches the internet.
 3. **Resilient** — Checksum every transfer. Chunked with ACK. Resume on interruption.
 4. **Cross-platform** — Linux, macOS, Windows. One binary.
-5. **Extensible** — Protocol designed for future multicast, clipboard share, folder sync.
+5. **Any device** — CLI for power users, TUI for terminal lovers, web UI for phones and tablets.
+6. **Extensible** — Protocol designed for future multicast, clipboard share, folder sync.
 
 ---
 

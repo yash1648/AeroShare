@@ -6,17 +6,17 @@
 
 ## Overview
 
-| Tool | Discovery | Platform | Encryption | Resume | CLI | Open Source | Notes |
-|---|---|---|---|---|---|---|---|
-| **AeroShare** | ✅ mDNS | Linux/macOS/Win | ✅ Noise | ✅ | ✅ | ✅ | **This project** |
-| AirDrop | ✅ Apple proprietary | Apple only | ✅ | ❌ | ❌ | ❌ | Ecosystem lock-in |
-| LocalSend | ✅ mDNS | Linux/macOS/Win/Android | ✅ | ❌ | ❌ | ✅ | GUI-only, Flutter |
-| KDE Connect | ✅ mDNS | Linux/Android | ✅ | ❌ | ❌ | ✅ | KDE-dependent, heavy |
-| Magic Wormhole | ❌ (manual pairing) | Cross-platform | ✅ (PAKE) | ❌ | ✅ | ✅ | Needs internet for relay |
-| `nc` (netcat) | ❌ (manual IP) | Cross-platform | ❌ | ❌ | ✅ | ✅ | No encryption, no UI |
-| `rsync` | ❌ (manual path) | Cross-platform | ❌ (SSH wrapper) | ✅ | ✅ | ✅ | Not auto-discovery |
-| Snapdrop | ✅ (WebRTC) | Browser | ✅ | ❌ | ❌ | ✅ | Needs browser, no big files |
-| Warp | ❌ (manual code) | Cross-platform | ✅ | ❌ | ✅ | ❌ | Freemium, closed source |
+| Tool | Discovery | Platform | Encryption | Resume | CLI | Web UI | Open Source | Notes |
+|---|---|---|---|---|---|---|---|---|
+| **AeroShare** | ✅ mDNS | Linux/macOS/Win | ✅ Noise | ✅ | ✅ | ✅ port 5000 | ✅ | **This project** |
+| AirDrop | ✅ Apple proprietary | Apple only | ✅ | ❌ | ❌ | ❌ | ❌ | Ecosystem lock-in |
+| LocalSend | ✅ mDNS | Linux/macOS/Win/Android | ✅ | ❌ | ❌ | ✅ | ✅ | GUI-only, Flutter |
+| KDE Connect | ✅ mDNS | Linux/Android | ✅ | ❌ | ❌ | ❌ | ✅ | KDE-dependent, heavy |
+| Magic Wormhole | ❌ (manual pairing) | Cross-platform | ✅ (PAKE) | ❌ | ✅ | ❌ | ✅ | Needs internet for relay |
+| `nc` (netcat) | ❌ (manual IP) | Cross-platform | ❌ | ❌ | ✅ | ❌ | ✅ | No encryption, no UI |
+| `rsync` | ❌ (manual path) | Cross-platform | ❌ (SSH wrapper) | ✅ | ✅ | ❌ | ✅ | Not auto-discovery |
+| Snapdrop | ✅ (WebRTC) | Browser | ✅ | ❌ | ❌ | ✅ | ✅ | Needs internet STUN, no big files |
+| Warp | ❌ (manual code) | Cross-platform | ✅ | ❌ | ✅ | ❌ | ❌ | Freemium, closed source |
 
 ---
 
@@ -31,8 +31,9 @@
 | Encryption | Apple ECC | Noise Protocol |
 | Open Source | ❌ | ✅ |
 | Speed | Hardware-optimized | Full LAN speed |
+| Browser access | ❌ | ✅ (port 5000) |
 
-**AeroShare advantage**: Cross-platform. Works on Linux where AirDrop doesn't exist.
+**AeroShare advantage**: Cross-platform. Works on Linux where AirDrop doesn't exist. Non-Apple phones can use the web UI.
 
 ---
 
@@ -40,13 +41,14 @@
 
 | Aspect | LocalSend | AeroShare |
 |---|---|---|
-| Platform | Mobile + Desktop + Web | Desktop (CLI-first) |
-| UI | Flutter GUI | CLI + TUI |
-| Protocol | REST API over HTTPS | Custom binary protocol |
-| Resume | ❌ | ✅ (Phase 2) |
+| Platform | Mobile + Desktop + Web | Desktop CLI + Web UI for any device |
+| UI | Flutter GUI | CLI + TUI + Browser UI |
+| Protocol | REST API over HTTPS | Custom binary protocol + HTTP REST |
+| Resume | ❌ | ✅ |
 | CLI | ❌ | ✅ |
+| Scriptable | ❌ | ✅ (`--json`, REST API) |
 
-**AeroShare advantage**: Scriptable, lighter, designed for power users and automation.
+**AeroShare advantage**: Scriptable, lighter, designed for power users and automation. Browser UI available for devices that can't install apps.
 
 ---
 
@@ -72,6 +74,7 @@
 | Resume | None | Chunked with resume |
 | Progress | None | Progress bar + TUI |
 | Multiple peers | Manual | Auto-discovery |
+| Browser access | ❌ | ✅ |
 
 **AeroShare advantage**: Everything. `nc` is a raw tool, AeroShare is a complete solution.
 
@@ -81,12 +84,13 @@
 
 | Aspect | Snapdrop | AeroShare |
 |---|---|---|
-| Network | WebRTC (often needs STUN) | Direct LAN TCP |
-| File size | Browser memory limits (2GB) | Only disk-limited |
+| Network | WebRTC (often needs STUN/internet) | Direct LAN TCP |
+| File size | Browser memory limits (~2 GB) | Only disk-limited |
 | Persistence | Vanishes on tab close | Daemon runs 24/7 |
 | CLI | ❌ | ✅ |
+| Offline | ❌ (needs STUN server) | ✅ (fully offline) |
 
-**AeroShare advantage**: No browser needed, no size limit, persistent daemon.
+**AeroShare advantage**: Fully offline, no size limit, persistent daemon, CLI and web UI together.
 
 ---
 
@@ -99,17 +103,17 @@ The existing landscape has a clear gap:
 3. **Offline-first** — Magic Wormhole needs internet
 4. **Resumable transfers** — Almost no LAN tool supports this
 5. **Custom protocol** — Optimized for LAN speeds (no HTTP overhead, no TLS handshake)
+6. **Web UI** — Any device with a browser can participate without installing anything
 
 ---
 
 ## When to NOT use AeroShare
 
-- **You need mobile phone transfer** → LocalSend or KDE Connect
-- **You need cross-internet transfer** → Magic Wormhole or Syncthing
 - **You need continuous folder sync** → Syncthing or rsync
-- **You prefer a GUI** → LocalSend or Warp
+- **You need cross-internet transfer** → Magic Wormhole or Syncthing
+- **You need mobile send from a native app** → LocalSend or KDE Connect
 
-AeroShare is the **CLI-native, scriptable, resumable LAN transfer tool** that sits between simple `nc` and heavy GUI apps.
+AeroShare is the **CLI-native, scriptable, resumable LAN transfer tool with browser access** that sits between simple `nc` and heavy GUI apps.
 
 ---
 

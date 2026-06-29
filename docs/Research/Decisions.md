@@ -29,6 +29,8 @@
 - ✅ ~15-20% throughput gain over HTTP on LAN benchmarks
 - ✅ Tight integration with resume and chunking
 
+> Note: The web UI uses HTTP REST, but only as a browser-facing control plane. The actual file data still travels over the custom binary protocol between daemons.
+
 ---
 
 ## ADR-002: mDNS Discovery vs Central Registry
@@ -51,6 +53,7 @@
 - Battle-tested (Bonjour, AirDrop, Chromecast all use it)
 - Built-in TTL and goodbye for accurate peer lifecycle
 - Works offline (no internet dependency)
+- Web UI's `/api/peers` reads from the same `PeerTable` — no second discovery mechanism needed
 
 **Trade-offs**:
 - ❌ Same subnet only (no NAT traversal — deferred to v2)
@@ -103,10 +106,10 @@
 **Decision**: tokio.
 
 **Rationale**:
-- Largest ecosystem (mdns-sd, tokio-tungstenite, etc.)
+- Largest ecosystem (mdns-sd, axum, tokio-tungstenite, etc.)
 - Work-stealing scheduler handles concurrent transfers efficiently
 - Battle-tested at scale
-- Familiar to most Rust developers
+- `axum` (web layer) is tokio-native — same runtime for daemon and web server
 
 **Trade-offs**:
 - ✅ Mature, well-documented, everywhere
@@ -125,18 +128,18 @@
 2. **bincode** — Compact binary, very fast, no schema
 3. **Protocol Buffers** — Compact, schema-enforced, heavy toolchain
 
-**Decision**: bincode for wire, JSON for CLI output.
+**Decision**: bincode for wire, JSON for CLI output and web API.
 
 **Rationale**:
 - bincode: ~60% smaller than JSON for metadata, 10-20x faster to parse
-- JSON: Human-readable for CLI `--json` output, scripting
+- JSON: Human-readable for CLI `--json` output, scripting, and web REST API
 - No schema definition needed (structs define the format)
 - bincode + serde is zero-effort integration
 
 **Trade-offs**:
 - ✅ Wire: fast, compact
-- ✅ CLI output: readable, scriptable
-- ❌ bincode is Rust-specific (potential interop issue for non-Rust clients)
+- ✅ CLI output + web API: readable, scriptable
+- ❌ bincode is Rust-specific (potential interop issue for non-Rust clients — web UI uses the REST layer instead)
 
 ---
 
@@ -157,6 +160,7 @@
 - `ratatui` pulls in many dependencies (termion, etc.)
 - Smaller binary for CI/CD and Docker images
 - Clean separation of concerns
+- The web UI covers the "no-terminal" use case without requiring `ratatui`
 
 **Trade-offs**:
 - ❌ Users must know about the feature flag
@@ -165,9 +169,9 @@
 
 ---
 
-## ADR-007: SQLite for Transfer History vs JSON Logs
+## ADR-007: JSON Lines for Transfer History
 
-**Status**: ⬜ Proposed (Phase 2)
+**Status**: ✅ Accepted
 
 **Context**: Store transfer history persistently.
 
@@ -176,11 +180,19 @@
 2. **JSON Lines** — Simple, grep-friendly, append-only
 3. **CSV** — Trivially portable
 
-**Decision**: Pending — likely SQLite for functionality, JSON for human readability.
+**Decision**: JSON Lines (`~/.local/share/aeroshare/history.jsonl`).
 
 **Rationale**:
-- SQLite: Easy to build a Spring Boot dashboard on top later
-- JSON: Simple, can be piped to `jq` for analysis
+- Zero extra dependencies
+- Append-only write is trivially safe (no locking needed)
+- Directly pipeable to `jq` for analysis
+- Web API's `/api/history` reads the last 50 lines — simple and fast
+- SQLite can be added in v2 if querying needs grow
+
+**Trade-offs**:
+- ✅ Simple, scriptable, zero deps
+- ❌ No SQL querying (use `jq` instead)
+- ❌ Full scan to count or filter (acceptable for history sizes in practice)
 
 ---
 
@@ -191,21 +203,76 @@
 **Context**: Should the daemon and CLI be separate binaries?
 
 **Options**:
-1. **Single binary** — Daemon + CLI in one, mode selected by subcommand
+1. **Single binary** — Daemon + CLI + web in one, mode selected by subcommand
 2. **Separate binaries** — `aeroshared` + `aeroshare`
 3. **Client-server over IPC** — CLI talks to daemon via Unix socket
 
-**Decision**: Single binary with subcommands (Phase 1), Unix socket IPC (Phase 2).
+**Decision**: Single binary with subcommands.
 
 **Rationale**:
 - Simpler to distribute (one binary)
-- Phase 1: Daemon runs in foreground, CLI calls are direct
-- Phase 2: Daemon backgrounds, CLI communicates via Unix socket
+- `aeroshare web` runs daemon + HTTP server in the same process via `tokio::select!` — zero IPC overhead
+- Shared `Arc<RwLock<DaemonState>>` across daemon, CLI handlers, and web handlers
 - Single binary reduces friction for new users
 
 **Trade-offs**:
 - ✅ One download, one install
-- ❌ IPC adds complexity in Phase 2
+- ✅ Shared in-process state for web ↔ daemon communication
+- ❌ Binary is slightly larger (~8-12 MB stripped with web layer)
+
+---
+
+## ADR-009: axum for Web Server vs actix-web vs warp
+
+**Status**: ✅ Accepted
+
+**Context**: Which HTTP framework for the web UI server?
+
+**Options**:
+1. **axum** — Tokio-native, tower middleware, ergonomic extractors
+2. **actix-web** — Fastest benchmarks, separate actor runtime
+3. **warp** — Filter-based, older ergonomics
+4. **hyper** (raw) — Minimal, no framework overhead
+
+**Decision**: `axum` + `tower-http`.
+
+**Rationale**:
+- Tokio-native: runs on the same runtime as the daemon (no separate thread pool)
+- `tower-http` provides CORS middleware in one line
+- Multipart upload support via `axum::extract::Multipart` (needed for browser file upload)
+- Ergonomic `State` extractor makes sharing `Arc<RwLock<DaemonState>>` clean
+- Maintained by the tokio team — same ecosystem
+
+**Trade-offs**:
+- ✅ Same async runtime as daemon (no extra overhead)
+- ✅ Clean integration with shared `DaemonState`
+- ❌ Slightly larger binary than a raw `hyper` approach
+
+---
+
+## ADR-010: Embedded HTML vs Served Static Files
+
+**Status**: ✅ Accepted
+
+**Context**: How should the web UI HTML/CSS/JS be distributed?
+
+**Options**:
+1. **`include_str!` embed** — HTML baked into the binary at compile time
+2. **Runtime file path** — Serve from a `static/` directory next to the binary
+3. **Separate npm build** — Compile-time JS bundling step
+
+**Decision**: Embed via `include_str!("../../static/index.html")`.
+
+**Rationale**:
+- Single binary deployment: no separate `static/` directory needed at runtime
+- No file-not-found errors in production
+- The UI is self-contained (HTML + CSS + vanilla JS, no framework)
+- Consistent with AeroShare's zero-setup philosophy
+
+**Trade-offs**:
+- ❌ Changes to `static/index.html` require a recompile — not suitable for live editing
+- ✅ No runtime asset management, zero deployment friction
+- ✅ Binary remains self-contained
 
 ---
 
