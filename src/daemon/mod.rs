@@ -43,8 +43,8 @@ pub struct DaemonInfo {
 }
 
 fn data_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".local/share/aeroshare")
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("aeroshare")
 }
 
 fn daemon_state_path() -> PathBuf {
@@ -306,15 +306,10 @@ impl Daemon {
         let mdns_handle = {
             let state = state.clone();
             tokio::spawn(async move {
-                loop {
-                    match mdns_receiver.recv_async().await {
-                        Ok(event) => {
-                            if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
-                                let mut state = state.write().await;
-                                state.peers.upsert(peer);
-                            }
-                        }
-                        Err(_) => break,
+                while let Ok(event) = mdns_receiver.recv_async().await {
+                    if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
+                        let mut state = state.write().await;
+                        state.peers.upsert(peer);
                     }
                 }
             })

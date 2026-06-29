@@ -73,7 +73,7 @@ pub async fn initiator_handshake(
     let mut buf2 = vec![0u8; 256];
     let expected_len = 48; // XX pattern: first response is 48 bytes
     stream.read_exact(&mut buf2[..expected_len]).await?;
-    let _ = handshake.read_message(&buf2[..expected_len], &mut vec![0u8; 0])?;
+    let _ = handshake.read_message(&buf2[..expected_len], &mut [0u8; 0])?;
 
     // -> s, se
     let mut buf3 = vec![0u8; 256];
@@ -107,7 +107,7 @@ pub async fn responder_handshake(
     let mut buf1 = vec![0u8; 256];
     let expected_len = 32; // XX pattern: first message is 32 bytes (public key)
     stream.read_exact(&mut buf1[..expected_len]).await?;
-    let _ = handshake.read_message(&buf1[..expected_len], &mut vec![0u8; 0])?;
+    let _ = handshake.read_message(&buf1[..expected_len], &mut [0u8; 0])?;
 
     // -> e, ee
     let mut buf2 = vec![0u8; 256];
@@ -118,7 +118,7 @@ pub async fn responder_handshake(
     let mut buf3 = vec![0u8; 256];
     let expected_len3 = 48; // XX pattern: third message is 48 bytes
     stream.read_exact(&mut buf3[..expected_len3]).await?;
-    let _ = handshake.read_message(&buf3[..expected_len3], &mut vec![0u8; 0])?;
+    let _ = handshake.read_message(&buf3[..expected_len3], &mut [0u8; 0])?;
 
     // Capture the remote party's static public key before transitioning
     let remote_public_key = handshake.get_remote_static().map(|k| k.to_vec());

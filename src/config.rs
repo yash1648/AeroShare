@@ -69,8 +69,8 @@ impl Config {
     /// Expand `~` in a path to the home directory.
     pub fn expand_path(path: &str) -> PathBuf {
         if let Some(rest) = path.strip_prefix("~/") {
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-            PathBuf::from(home).join(rest)
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+            home.join(rest)
         } else {
             PathBuf::from(path)
         }
@@ -79,12 +79,12 @@ impl Config {
 
 /// Path to the config file.
 fn config_file_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config/aeroshare/config.toml")
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("aeroshare/config.toml")
 }
 
 /// Path to the config directory.
 pub fn config_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config/aeroshare")
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("aeroshare")
 }

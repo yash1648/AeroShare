@@ -22,7 +22,10 @@ test-data/
 *.tmp
 *.log
 
-# Replit / agent internals
+# Agent internals
 .agents/
 .cache/
 attached_assets/
+tmp
+
+graphify-out

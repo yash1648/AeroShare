@@ -144,7 +144,13 @@ pub async fn handle_incoming(
 
             // Send Ready frame
             let ready_frame = Frame::new(FrameType::Ready, vec![]);
-            let encrypted = session.encrypt(&ready_frame.encode()).unwrap_or_default();
+            let encrypted = match session.encrypt(&ready_frame.encode()) {
+                Ok(e) => e,
+                Err(e) => {
+                    error!("Failed to encrypt Ready frame: {e}");
+                    return;
+                }
+            };
             if let Err(e) =
                 write_frame(&mut stream, &Frame::new(FrameType::Ready, encrypted)).await
             {

@@ -125,11 +125,10 @@ async fn cmd_discover(args: commands::DiscoverArgs) -> anyhow::Result<()> {
             Ok(event) => {
                 if let Some(peer) = event_to_peer(&event) {
                     // Apply OS filter if specified
-                    if let Some(ref os_filter) = args.os {
-                        if peer.os.to_lowercase() != os_filter.to_lowercase() {
+                    if let Some(ref os_filter) = args.os
+                        && peer.os.to_lowercase() != os_filter.to_lowercase() {
                             continue;
                         }
-                    }
                     peers.push(peer);
                 }
             }
@@ -164,30 +163,25 @@ async fn cmd_discover_watch(json: bool) -> anyhow::Result<()> {
 
     let mut known: HashSet<String> = HashSet::new();
 
-    loop {
-        match receiver.recv_async().await {
-            Ok(event) => {
-                if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
-                    let id = peer.id.0.clone();
-                    let is_new = known.insert(id.clone());
+    while let Ok(event) = receiver.recv_async().await {
+        if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
+            let id = peer.id.0.clone();
+            let is_new = known.insert(id.clone());
 
-                    if is_new {
-                        if json {
-                            println!("{}", serde_json::to_string(&peer)?);
-                        } else {
-                            println!(
-                                "✦ New peer: {:<20} at {:<15}:{}  ({} {})",
-                                peer.display_name,
-                                peer.ip,
-                                peer.port,
-                                peer.os,
-                                peer.version,
-                            );
-                        }
-                    }
+            if is_new {
+                if json {
+                    println!("{}", serde_json::to_string(&peer)?);
+                } else {
+                    println!(
+                        "✦ New peer: {:<20} at {:<15}:{}  ({} {})",
+                        peer.display_name,
+                        peer.ip,
+                        peer.port,
+                        peer.os,
+                        peer.version,
+                    );
                 }
             }
-            Err(_) => break,
         }
     }
 
@@ -733,12 +727,11 @@ async fn resolve_peer(
         while std::time::Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if let Ok(event) = receiver.recv_timeout(remaining) {
-                if let Some(peer) = crate::discovery::mdns::event_to_peer(&event) {
-                    if peer.display_name == name || peer.hostname == name {
+                if let Some(peer) = crate::discovery::mdns::event_to_peer(&event)
+                    && (peer.display_name == name || peer.hostname == name) {
                         found_addr = Some(SocketAddr::new(peer.ip.into(), peer.port));
                         break;
                     }
-                }
             } else {
                 break;
             }
@@ -753,7 +746,8 @@ async fn resolve_peer(
 
 /// Return the Rust compiler version string at compile time.
 fn rustc_version() -> &'static str {
-    "unknown"
+    // cargo sets RUSTC_VERSION during build on nightly; fallback to stable.
+    option_env!("RUSTC_VERSION").unwrap_or("stable")
 }
 
 /// `aeroshare completions <shell>` — generate shell completion script.

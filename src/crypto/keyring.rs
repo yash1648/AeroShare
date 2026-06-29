@@ -11,8 +11,8 @@ use tracing::info;
 
 /// Default path for the identity keypair.
 fn default_key_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config/aeroshare/identity.key")
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("aeroshare/identity.key")
 }
 
 /// Load or generate a persistent identity keypair.

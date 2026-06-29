@@ -27,6 +27,7 @@ pub struct Peer {
 
 impl Peer {
     /// Create a new peer with `last_seen` set to now.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: PeerId,
         hostname: String,

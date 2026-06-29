@@ -26,8 +26,8 @@ pub struct HistoryEntry {
 
 /// Path to the JSONL history file.
 fn history_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".local/share/aeroshare/history.jsonl")
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("aeroshare/history.jsonl")
 }
 
 /// Append an entry to the history log.

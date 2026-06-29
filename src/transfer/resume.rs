@@ -65,8 +65,8 @@ pub fn state_dir() -> PathBuf {
     std::env::var("AEROSHARE_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-            PathBuf::from(home).join(".local/share/aeroshare/transfers")
+            let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+            base.join("aeroshare/transfers")
         })
 }
 

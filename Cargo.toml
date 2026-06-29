@@ -6,8 +6,12 @@ description = "Zero-config LAN file transfer — discover peers and transfer fil
 authors = ["Yash <yash1648>"]
 license = "MIT"
 repository = "https://github.com/yash1648/aeroshare"
-keywords = ["lan", "file-transfer", "p2p", "mDNS", "networking"]
-categories = ["network-programming", "command-line-utilities"]
+homepage = "https://github.com/yash1648/aeroshare"
+documentation = "https://docs.rs/aeroshare"
+readme = "README.md"
+keywords = ["lan", "file-transfer", "p2p", "mdns", "networking", "encrypted", "aeroshare", "discovery", "cli"]
+categories = ["network-programming", "command-line-utilities", "file-transfer"]
+exclude = [".github/", "contrib/", "test.rs", "*.tmp"]
 
 [dependencies]
 # Async runtime
@@ -64,6 +68,9 @@ indicatif = "0.17"
 # Archive creation / extraction (folder transfer)
 tar = "0.4"
 flate2 = "1.1"
+
+# Cross-platform directory paths
+dirs = "6"
 
 # Temp directory for archives
 tempfile = "3"
